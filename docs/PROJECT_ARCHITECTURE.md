@@ -63,12 +63,13 @@ As implementation progresses, the repository is structured around clear ownershi
 
 ```text
 CareerLens/
-├── docs/                  # Architecture, workflow, team, and API documentation
-├── frontend/              # Next.js, React, TypeScript, Tailwind CSS application (planned)
-├── backend/               # FastAPI Python service and modular AI layer (planned)
+├── apps/
+│   ├── web/               # Next.js, React, TypeScript, Tailwind CSS frontend (planned)
+│   └── api/               # FastAPI Python backend and modular AI layer (planned)
 ├── supabase/              # Database migrations and Supabase configuration (planned)
+├── docs/                  # Project documentation
 ├── .gitignore
 └── README.md
 ```
 
-*Note: Application directories (`frontend/`, `backend/`, `supabase/`) will be scaffolded in upcoming setup tasks.*
+*Note: Application and infrastructure directories (`apps/web/`, `apps/api/`, `supabase/`) will be scaffolded in upcoming setup tasks.*

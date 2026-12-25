@@ -70,7 +70,7 @@ Keep feedback constructive, specific, and actionable.
 
 With two developers working in parallel, most merge conflicts can be avoided by following these practices:
 
-1. **Respect directory ownership:** Tarun primarily works in `frontend/` and Sourav primarily works in `backend/` and `supabase/`.
+1. **Respect directory ownership:** Tarun primarily works in `apps/web/` and Sourav primarily works in `apps/api/` and `supabase/`.
 2. **Coordinate on shared files:** Communicate before editing shared root or documentation files (`README.md`, `.gitignore`, `docs/API_CONTRACT.md`).
 3. **Pull frequently:** Rebase or merge `origin/main` into active feature branches regularly, especially after a PR is merged.
 4. **Keep branches short-lived:** Break large tasks into smaller PRs that merge quickly rather than letting branches diverge for days.

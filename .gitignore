@@ -182,7 +182,6 @@ share/python-wheels/
 MANIFEST
 pip-log.txt
 pip-delete-this-directory.txt
-.python-version
 
 # Virtual environments
 .venv/

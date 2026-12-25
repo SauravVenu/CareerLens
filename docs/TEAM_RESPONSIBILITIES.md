@@ -4,11 +4,11 @@ CareerLens is developed collaboratively by a two-developer team with clear prima
 
 ## Ownership Matrix
 
-| Area | Primary Owner | Responsibilities |
-| --- | --- | --- |
-| **Frontend** | **Tarun** | Next.js application architecture, React components, TypeScript types, Tailwind CSS styling, responsive UI/UX, client-side validation/state, and consuming backend APIs. |
-| **Backend, Database, Auth & AI** | **Sourav** | FastAPI application architecture, Python services, Supabase/PostgreSQL schema and Row-Level Security (RLS), Supabase Auth token verification, and the modular provider-independent AI recommendation engine. |
-| **Integration, Testing & Deployment** | **Both (Tarun & Sourav)** | API contract alignment, frontend-backend integration, automated and manual testing, code reviews, CI/CD setup, and production deployment. |
+| Area | Primary Owner | Directories | Responsibilities |
+| --- | --- | --- | --- |
+| **Frontend** | **Tarun** | `apps/web/` | Next.js application architecture, React components, TypeScript types, Tailwind CSS styling, responsive UI/UX, client-side validation/state, and consuming backend APIs. |
+| **Backend, Database, Auth & AI** | **Sourav** | `apps/api/`, `supabase/` | FastAPI application architecture, Python services, Supabase/PostgreSQL schema and Row-Level Security (RLS), Supabase Auth token verification, and the modular provider-independent AI recommendation engine. |
+| **Integration, Testing & Deployment** | **Both (Tarun & Sourav)** | `docs/`, repo-wide | API contract alignment, frontend-backend integration, automated and manual testing, code reviews, CI/CD setup, and production deployment. |
 
 ## Detailed Responsibilities
 
