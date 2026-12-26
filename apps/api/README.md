@@ -36,15 +36,20 @@ cp .env.example .env
 | `API_V1_PREFIX` | `/api/v1` | Prefix for versioned business endpoints |
 | `CORS_ORIGINS` | `["http://localhost:3000"]` | JSON list of allowed frontend origins |
 | `DATABASE_URL` | *(unset)* | Optional PostgreSQL connection URL (`postgresql+psycopg://...`) |
+| `SUPABASE_URL` | *(unset)* | Optional Supabase project URL (`https://<project>.supabase.co`) |
+| `SUPABASE_PUBLISHABLE_KEY` | *(unset)* | Optional Supabase publishable key for Path A student-scoped clients |
+| `SUPABASE_SECRET_KEY` | *(unset)* | Optional server-only Supabase secret key for Path B privileged clients |
 
 Never commit `.env` files or real credentials.
 
-## Database & Migrations Foundation
+## Database, Supabase Clients & Migrations Foundation
 
-- **ORM & Driver:** SQLAlchemy 2.x (`async`) with `psycopg` (v3) in `app/db/`.
-- **Migrations (Single Source of Truth):** Alembic is configured under `apps/api/` (`alembic.ini`, `alembic/env.py`, and `alembic/versions/`). All future schema changes—tables, constraints, indexes, PostgreSQL functions, triggers, RLS policies, and grants—will be managed exclusively via Alembic revisions in `apps/api/alembic/versions/`.
+- **Runtime Data Access (Approach A):** Isolated Supabase client factories live in `app/core/supabase.py`:
+  - `create_student_supabase_client(...)` (**Path A**): fresh per-request client using `SUPABASE_PUBLISHABLE_KEY` + verified student JWT (`persist_session=False`, `auto_refresh_token=False`).
+  - `create_privileged_supabase_client(...)` (**Path B**): separately initialized server-only client using `SUPABASE_SECRET_KEY` (never attaches a student JWT).
+- **Migrations (Single Source of Truth):** SQLAlchemy 2.x (`app/db/`) and Alembic (`alembic.ini`, `alembic/env.py`, `alembic/versions/`) manage all future schema migrations. SQLAlchemy sessions must not be used for student-scoped requests without an explicitly verified RLS context.
 - **Hosted Infrastructure:** Supabase will supply the hosted PostgreSQL database and Supabase Auth; no separate `supabase/migrations/` system is used.
-- **Current Stage:** No live database is connected yet, and no migration revisions have been generated. The application starts and runs tests without `DATABASE_URL` set.
+- **Current Stage:** No live Supabase project or database is connected yet, and no migration revisions have been generated. The application starts and runs tests without `DATABASE_URL` or `SUPABASE_*` set.
 
 ## Running Locally
 

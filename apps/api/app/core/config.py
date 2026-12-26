@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlparse
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 API_DIR = Path(__file__).resolve().parents[2]
@@ -10,6 +10,7 @@ ENV_FILE = API_DIR / ".env"
 ALLOWED_POSTGRES_SCHEMES = frozenset(
     {"postgresql", "postgresql+psycopg", "postgresql+psycopg_async"}
 )
+ALLOWED_HTTP_SCHEMES = frozenset({"http", "https"})
 
 
 class Settings(BaseSettings):
@@ -28,6 +29,36 @@ class Settings(BaseSettings):
     api_v1_prefix: str = Field(default="/api/v1")
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
     database_url: str | None = Field(default=None)
+    supabase_url: str | None = Field(default=None)
+    supabase_publishable_key: SecretStr | None = Field(default=None)
+    supabase_secret_key: SecretStr | None = Field(default=None)
+
+    @field_validator("supabase_url", mode="before")
+    @classmethod
+    def validate_supabase_url(cls, value: str | None) -> str | None:
+        """Validate Supabase project URL format when provided."""
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return None
+            parsed = urlparse(stripped)
+            if parsed.scheme not in ALLOWED_HTTP_SCHEMES or not parsed.hostname:
+                raise ValueError("SUPABASE_URL must be a valid http(s) URL with a hostname.")
+            return stripped
+        raise ValueError("SUPABASE_URL must be a string.")
+
+    @field_validator("supabase_publishable_key", "supabase_secret_key", mode="before")
+    @classmethod
+    def normalize_optional_secret(cls, value: str | SecretStr | None) -> str | SecretStr | None:
+        """Normalize blank secret strings to None without exposing values."""
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
 
     @field_validator("database_url", mode="before")
     @classmethod
