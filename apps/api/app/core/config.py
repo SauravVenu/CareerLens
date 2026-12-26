@@ -1,11 +1,15 @@
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 API_DIR = Path(__file__).resolve().parents[2]
 ENV_FILE = API_DIR / ".env"
+ALLOWED_POSTGRES_SCHEMES = frozenset(
+    {"postgresql", "postgresql+psycopg", "postgresql+psycopg_async"}
+)
 
 
 class Settings(BaseSettings):
@@ -23,6 +27,37 @@ class Settings(BaseSettings):
     environment: str = Field(default="development")
     api_v1_prefix: str = Field(default="/api/v1")
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
+    database_url: str | None = Field(default=None)
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def validate_database_url(cls, value: str | None) -> str | None:
+        """Validate PostgreSQL URL format without exposing credentials in errors."""
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return None
+            parsed = urlparse(stripped)
+            if parsed.scheme not in ALLOWED_POSTGRES_SCHEMES:
+                raise ValueError(
+                    "DATABASE_URL must use a supported PostgreSQL scheme "
+                    "(postgresql, postgresql+psycopg, or postgresql+psycopg_async)."
+                )
+            if not parsed.hostname:
+                raise ValueError("DATABASE_URL must include a database host.")
+            return stripped
+        raise ValueError("DATABASE_URL must be a string.")
+
+    @property
+    def sqlalchemy_database_url(self) -> str | None:
+        """Return a psycopg 3 SQLAlchemy URL normalized for async engine usage."""
+        if self.database_url is None:
+            return None
+        if self.database_url.startswith("postgresql://"):
+            return self.database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+        return self.database_url
 
     @model_validator(mode="after")
     def reject_wildcard_cors_in_production(self) -> Settings:
