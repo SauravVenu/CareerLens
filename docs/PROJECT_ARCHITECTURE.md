@@ -45,10 +45,12 @@ The system is designed as a cleanly separated full-stack web application with a 
    - The backend owns business logic, input validation, authorization enforcement, recommendation orchestration, and external AI calls.
    - Sensitive API keys and AI provider credentials are never exposed to the browser.
 
-2. **Authentication and Data Security**
+2. **Authentication, SQLAlchemy, and Data Security**
    - **Supabase Auth** manages user registration, sign-in, and session tokens (JWTs).
    - The frontend attaches the user's Supabase access token to authenticated requests sent to FastAPI.
-   - The backend verifies incoming tokens and enforces user-scoped data access alongside PostgreSQL Row-Level Security (RLS) policies in Supabase.
+   - **Critical SQLAlchemy vs. RLS distinction:** SQLAlchemy creates server-side PostgreSQL connections and sessions—it does **not** automatically inherit the authenticated student's JWT identity, and verifying a JWT in FastAPI does **not** automatically establish `auth.uid()` for PostgreSQL RLS. Merely querying through SQLAlchemy does not guarantee student-level row isolation.
+   - **Pending runtime integration decision:** Before implementing real database-backed endpoints, CareerLens will select between (a) **Approach A (Supabase user-scoped access)** using the Supabase client with the verified student JWT for Path A RLS and the approved Path B design for privileged operations, or (b) **Approach B (SQLAlchemy with explicit transaction-local RLS context)** setting the database role and authenticated student context transaction-locally with strict connection-pool isolation and RLS verification. See [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md) (Section 6.3) for full trade-offs and security requirements.
+   - **Migration governance:** Alembic (`apps/api/alembic/versions/`) is the single migration system, using an appropriately restricted migration credential. Migrations must **never** run automatically during normal API startup.
 
 3. **Modular, Provider-Independent AI Service Layer**
    - AI capabilities (e.g., profile analysis, career matching, and explanation generation) are isolated behind internal service interfaces in the backend.

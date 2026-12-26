@@ -493,6 +493,14 @@ CareerLens initializes **two completely separate Supabase clients** in FastAPI (
 - **Frontend (`apps/web/`):** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (public only; no secret key).
 - **Backend (`apps/api/`):** `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (Path A), `SUPABASE_SECRET_KEY` (Path B, server-only; never committed to Git).
 
+#### SQLAlchemy vs. Supabase Auth & Runtime Integration Decision (Pending)
+
+- **Critical distinction:** Supabase Auth handles student authentication and issues JWTs, whereas SQLAlchemy creates server-side PostgreSQL connections and sessions. A SQLAlchemy session does **not** automatically inherit the authenticated student's JWT identity, and validating a JWT in FastAPI does **not** automatically establish `auth.uid()` for PostgreSQL RLS. Merely using SQLAlchemy for student data access does **not** guarantee student-level row isolation.
+- **Runtime integration options (decision required before implementing real database endpoints):**
+  - **Approach A — Supabase user-scoped access:** Use the Supabase client with the verified student JWT for Path A operations requiring RLS, and use the approved privileged Path B design only for its explicitly authorized operations. *Trade-off:* Native RLS propagation with no connection-pool identity-leak risk, but Path A queries use the Supabase client rather than SQLAlchemy ORM.
+  - **Approach B — SQLAlchemy with explicit transaction-local RLS context:** Use SQLAlchemy for PostgreSQL operations while explicitly establishing the database role and authenticated student JWT context transaction-locally (`SET LOCAL`) inside every transaction. *Security requirements:* Pooled connections must never leak one student's identity into another student's request, and RLS enforcement under pooling must be empirically verified before adoption. *Trade-off:* Full SQLAlchemy ORM/query flexibility, at the cost of stricter transaction-boundary discipline.
+- **Migration responsibilities:** Alembic (`apps/api/alembic/versions/`) is the single migration system, SQLAlchemy handles application-side database interaction, and Supabase provides hosted PostgreSQL and Supabase Auth. Migrations must run with an appropriately restricted migration credential and must **never** execute automatically during normal API startup.
+
 ### 6.4 Sensitive Student Data & Minimization
 
 - **Collected:** Name, education level (10th/12th), optional board/stream, subject marks, self-described strengths/weaknesses/interests/skills, and discovery answers.
