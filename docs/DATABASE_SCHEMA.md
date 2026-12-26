@@ -454,9 +454,15 @@ CareerLens initializes **two completely separate Supabase clients** in FastAPI (
   4. Generating and persisting `recommendation_runs` and `recommendation_items`.
   5. Administrative catalog mutations (`courses`, `specializations`, `careers`, `course_careers`).
 - **Critical Security Guarantees:**
-  - **Path B does not rely on RLS** (`sb_secret_...` maps to PostgreSQL `service_role` with `BYPASSRLS`).
-  - Before every student-triggered Path B write, FastAPI verifies the caller's Supabase JWT (`sub` claim) and explicitly checks ownership, `status = 'in_progress'` (for question inserts) or `status = 'completed'` (for recommendations), `education_level` consistency, and valid catalog/specialization links.
-  - Database **constraints, composite FKs, and `BEFORE INSERT`/`BEFORE UPDATE` triggers** remain active even under `service_role`.
+  - **Path B bypasses RLS for BOTH `SELECT` and write operations:** `sb_secret_...` maps to PostgreSQL `service_role` (`BYPASSRLS`), so Path B **never** relies on RLS for read isolation or write protection.
+  - **Student-triggered Path B operations (read & write isolation):** Before every student-triggered Path B operation (workflows 1–4), FastAPI must:
+    - Verify the student's Supabase JWT and derive the authoritative `student_id` exclusively from the verified JWT `sub` claim.
+    - Constrain **every** student-owned `SELECT`, `INSERT`, and `UPDATE` with that verified `student_id`.
+    - Never trust a student ID supplied in a request body, query parameter, or URL path as proof of ownership; whenever a request references a resource ID (session, academic record, question, or recommendation run), explicitly verify it belongs to the authenticated student before reading or modifying it.
+    - For multi-table queries, enforce ownership across the parent-child relationship chain alongside composite foreign keys.
+    - Verify lifecycle and domain invariants (`status = 'in_progress'` for question inserts, `status = 'completed'` for recommendations, `education_level` consistency, and valid catalog/specialization links).
+  - **Authorized administrative catalog operations (workflow 5):** Separate from student-triggered workflows, catalog mutations (`courses`, `specializations`, `careers`, `course_careers`) are restricted to authorized administrative/migration operations and are never exposed on student-accessible endpoints.
+  - **Database-level backstops remain active:** Even under `service_role`, PostgreSQL **constraints, composite foreign keys, and `BEFORE INSERT`/`BEFORE UPDATE` triggers** still execute—enforcing `(session_id, student_id)` ownership, `(specialization_id, course_id)` consistency, `question_order <= max_questions`, terminal session immutability, and recommendation immutability (`recommendation_runs` / `recommendation_items` cannot be updated once inserted).
 
 #### Environment Variable Convention
 - **Frontend (`apps/web/`):** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (public only; no secret key).
