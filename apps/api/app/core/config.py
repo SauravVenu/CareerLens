@@ -21,6 +21,8 @@ class Settings(BaseSettings):
         env_file=ENV_FILE,
         env_file_encoding="utf-8",
         extra="ignore",
+        # Hides input values in printed ValidationError output; callers serializing
+        # structured errors must still pass include_input=False to .errors() / .json().
         hide_input_in_errors=True,
     )
 

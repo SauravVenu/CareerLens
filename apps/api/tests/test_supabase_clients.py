@@ -130,9 +130,17 @@ def test_supabase_url_rejects_embedded_credentials_without_leaking(url_with_cred
     with pytest.raises(ValidationError) as exc_info:
         Settings(supabase_url=url_with_creds)
 
+    # Printed ValidationError omits inputs via hide_input_in_errors=True.
     error_text = str(exc_info.value)
     assert "admin_user" not in error_text
     assert "secret_pass_123" not in error_text
+
+    # Structured error output requires include_input=False to omit original inputs.
+    structured_errors = str(exc_info.value.errors(include_input=False))
+    structured_json = exc_info.value.json(include_input=False)
+    for output in (structured_errors, structured_json):
+        assert "admin_user" not in output
+        assert "secret_pass_123" not in output
 
 
 def test_credentials_never_appear_in_repr_errors_or_logs(
