@@ -1,16 +1,17 @@
 # CareerLens Database Architecture & Schema Design
 
-> **Status:** Design specification (Phase 1, Task 7). No SQL migrations or Supabase tables have been created yet. This document is the blueprint for upcoming Supabase migrations in `supabase/`.
+> **Status:** Design specification (Phase 1, Task 7 — updated after architecture & security review). No SQL migrations or Supabase tables have been created yet. This document is the blueprint for upcoming Supabase migrations in `supabase/`.
 
 ## 1. Design Goals & Principles
 
-CareerLens uses **Supabase (PostgreSQL + Supabase Auth)** as its system of record, accessed through the **FastAPI** backend (`apps/api/`). The schema is designed around five core principles:
+CareerLens uses **Supabase (PostgreSQL 15+ & Supabase Auth)** as its system of record, accessed through the **FastAPI** backend (`apps/api/`). The schema is designed around five core principles:
 
 1. **Normalized relational core:** Avoid duplicating student profile, academic, or catalog data across tables.
 2. **UUID primary keys:** Aligns with [API_CONTRACT.md](./API_CONTRACT.md) and Supabase Auth (`auth.users.id`).
-3. **History preservation:** Students can complete multiple discovery sessions and generate multiple recommendation runs without overwriting past results.
-4. **No artificial psychometrics:** Discovery sessions capture student reflections and answers without assigning marks, pass/fail outcomes, artificial aptitude scores, or psychological diagnoses.
-5. **Defense-in-depth security:** Every table uses PostgreSQL Row-Level Security (RLS) paired with FastAPI JWT verification. Sensitive student data is minimized to only what is needed for career guidance.
+3. **Referential & ownership integrity:** Composite foreign keys prevent cross-student data references and mismatched course/specialization pairs at the database layer.
+4. **Immutable recommendation & completed-session history:** Students can complete multiple discovery sessions and generate multiple recommendation runs without overwriting or tampering with past results.
+5. **No artificial psychometrics:** Discovery sessions capture student reflections and answers without assigning marks, pass/fail outcomes, artificial aptitude scores, or psychological diagnoses.
+6. **Defense-in-depth security:** Every table uses operation-specific PostgreSQL Row-Level Security (RLS) paired with FastAPI JWT verification. Sensitive student data is minimized to only what is needed for career guidance.
 
 ---
 
@@ -24,25 +25,25 @@ erDiagram
     ACADEMIC_RECORDS ||--o{ SUBJECT_MARKS : "contains"
 
     STUDENT_PROFILES ||--o{ DISCOVERY_SESSIONS : "starts"
-    ACADEMIC_RECORDS |o--o{ DISCOVERY_SESSIONS : "informs"
+    ACADEMIC_RECORDS |o--o{ DISCOVERY_SESSIONS : "informs (same student)"
     DISCOVERY_SESSIONS ||--o{ DISCOVERY_QUESTIONS : "asks (1..10)"
 
-    DISCOVERY_SESSIONS ||--o{ RECOMMENDATION_RUNS : "produces"
+    DISCOVERY_SESSIONS ||--o{ RECOMMENDATION_RUNS : "produces (same student)"
     STUDENT_PROFILES ||--o{ RECOMMENDATION_RUNS : "owns"
     RECOMMENDATION_RUNS ||--o{ RECOMMENDATION_ITEMS : "contains"
 
     COURSES ||--o{ SPECIALIZATIONS : "offers"
     COURSES ||--o{ COURSE_CAREERS : "leads_to"
-    SPECIALIZATIONS |o--o{ COURSE_CAREERS : "narrows"
+    SPECIALIZATIONS |o--o{ COURSE_CAREERS : "narrows (same course)"
     CAREERS ||--o{ COURSE_CAREERS : "mapped_from"
 
     COURSES |o--o{ RECOMMENDATION_ITEMS : "recommended"
-    SPECIALIZATIONS |o--o{ RECOMMENDATION_ITEMS : "recommended"
+    SPECIALIZATIONS |o--o{ RECOMMENDATION_ITEMS : "recommended (same course)"
     CAREERS |o--o{ RECOMMENDATION_ITEMS : "recommended"
 
     STUDENT_PROFILES ||--o{ SAVED_COURSES : "bookmarks"
     COURSES ||--o{ SAVED_COURSES : "bookmarked_by"
-    SPECIALIZATIONS |o--o{ SAVED_COURSES : "optional_focus"
+    SPECIALIZATIONS |o--o{ SAVED_COURSES : "optional_focus (same course)"
 
     STUDENT_PROFILES ||--o{ SAVED_CAREERS : "bookmarks"
     CAREERS ||--o{ SAVED_CAREERS : "bookmarked_by"
@@ -88,7 +89,7 @@ One-to-one extension of `auth.users` holding minimal student identity and self-d
 | `board_or_curriculum` | `TEXT` | `NULL` | Optional board (e.g., CBSE, ICSE, State) |
 | `self_description` | `TEXT` | `NULL` | Free-text summary of goals and background |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Last update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger |
 
 #### `student_attributes`
 Normalized list of a student's strengths, weaknesses, interests, and skills.
@@ -101,7 +102,7 @@ Normalized list of a student's strengths, weaknesses, interests, and skills.
 | `label` | `TEXT` | `NOT NULL` | Short descriptor (e.g., "Problem Solving", "Public Speaking") |
 | `notes` | `TEXT` | `NULL` | Optional student context |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Last update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger |
 
 - **Unique Index:** `UNIQUE (student_id, attribute_type, lower(label))` prevents duplicate entries per category.
 
@@ -122,7 +123,9 @@ Stores a student's academic milestone (10th and/or 12th) without overwriting ear
 | `academic_year` | `SMALLINT` | `NULL`, `CHECK (academic_year BETWEEN 2000 AND 2100)` | Year of completion or current year |
 | `overall_percentage` | `NUMERIC(5,2)` | `NULL`, `CHECK (overall_percentage BETWEEN 0 AND 100)` | Optional aggregate percentage |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Last update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger |
+
+- **Composite Unique Constraint:** `UNIQUE (id, student_id)` — required target for composite FK from `discovery_sessions`.
 
 #### `subject_marks`
 Subject-level marks belonging to a specific `academic_records` entry.
@@ -135,7 +138,7 @@ Subject-level marks belonging to a specific `academic_records` entry.
 | `marks_obtained` | `NUMERIC(6,2)` | `NOT NULL`, `CHECK (marks_obtained >= 0)` | Marks scored |
 | `max_marks` | `NUMERIC(6,2)` | `NOT NULL`, `CHECK (max_marks > 0 AND marks_obtained <= max_marks)` | Maximum possible marks |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Last update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger |
 
 - **Unique Index:** `UNIQUE (academic_record_id, lower(subject_name))` ensures one entry per subject per academic record.
 
@@ -150,17 +153,18 @@ Tracks each adaptive discovery session while preserving all historical sessions.
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | Session ID |
 | `student_id` | `UUID` | `NOT NULL`, `FK -> student_profiles(id) ON DELETE CASCADE` | Owner student |
-| `academic_record_id` | `UUID` | `NULL`, `FK -> academic_records(id) ON DELETE SET NULL` | Academic context used for this session |
+| `academic_record_id` | `UUID` | `NULL` | Optional academic context used for this session |
 | `education_level` | `TEXT` | `NOT NULL`, `CHECK (IN ('10th', '12th'))` | Education level at session time |
 | `status` | `TEXT` | `NOT NULL DEFAULT 'in_progress'`, `CHECK (IN ('in_progress', 'completed', 'abandoned'))` | Session lifecycle state |
 | `max_questions` | `SMALLINT` | `NOT NULL DEFAULT 10`, `CHECK (max_questions BETWEEN 5 AND 10)` | Target upper bound (5–10, max 10) |
 | `started_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Session start time |
 | `completed_at` | `TIMESTAMPTZ` | `NULL` | Completion timestamp |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Last update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger |
 
-- **Check Constraint:** `CHECK (completed_at IS NULL OR status = 'completed')`.
-- **History Guarantee:** Starting a new session inserts a new row; previous completed sessions remain immutable for reference.
+- **Composite Unique Constraint:** `UNIQUE (id, student_id)` — required target for composite FK from `recommendation_runs`.
+- **Ownership-Safe Composite FK:** `FOREIGN KEY (academic_record_id, student_id) REFERENCES academic_records(id, student_id) ON DELETE SET NULL (academic_record_id)` (PostgreSQL 15+ column-specific `SET NULL`). When `academic_record_id` is non-null, PostgreSQL guarantees the referenced academic record belongs to the exact same `student_id`.
+- **Status/Timestamp Check Constraint:** `CHECK ((status = 'completed' AND completed_at IS NOT NULL) OR (status <> 'completed' AND completed_at IS NULL))`.
 
 #### `discovery_questions`
 Stores ordered adaptive questions (1 to 10) and the student's editable answers.
@@ -177,11 +181,19 @@ Stores ordered adaptive questions (1 to 10) and the student's editable answers.
 | `selected_options` | `JSONB` | `NULL` | Structured selections for choice-based questions |
 | `answered_at` | `TIMESTAMPTZ` | `NULL` | Timestamp when answered or last revised |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Last update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger |
 
-- **Unique Constraint:** `UNIQUE (session_id, question_order)` guarantees strict ordering and enforces the maximum of 10 questions per session.
-- **Editing Answers:** While a session is `in_progress`, students can edit previous answers by updating `answer_text` / `selected_options`, `answered_at`, and `updated_at` on the corresponding row.
+- **Unique Constraint:** `UNIQUE (session_id, question_order)` guarantees strict ordering and prevents duplicate question slots.
 - **No Grading:** Deliberately excludes marks, pass/fail columns, or diagnostic labels.
+
+#### Discovery Session Lifecycle Enforcement
+| Rule | Enforcement Mechanism |
+| --- | --- |
+| Maximum 10 questions & no duplicate ordering | **DB Constraints:** `CHECK (question_order BETWEEN 1 AND 10)` and `UNIQUE (session_id, question_order)` |
+| `question_order <= session.max_questions` | **Trigger (`BEFORE INSERT` on `discovery_questions`):** Validates against parent `discovery_sessions.max_questions` |
+| `completed_at` present iff `status = 'completed'` | **DB Constraint:** `CHECK ((status = 'completed' AND completed_at IS NOT NULL) OR (status <> 'completed' AND completed_at IS NULL))` |
+| Answers can be inserted/edited only while `status = 'in_progress'` | **RLS Policies (`INSERT`/`UPDATE` on `discovery_questions`) + Trigger (`BEFORE INSERT OR UPDATE`):** Both require parent `discovery_sessions.status = 'in_progress'`, blocking writes to `completed` and `abandoned` sessions even under elevated roles |
+| `completed` and `abandoned` are terminal states | **Trigger (`BEFORE UPDATE` on `discovery_sessions`):** Rejects transitions out of `completed` or `abandoned` and prevents changing `student_id` or `education_level` after creation |
 
 ---
 
@@ -202,7 +214,7 @@ Canonical catalog of 10th-standard educational pathways (streams/diplomas) and 1
 | `typical_duration` | `TEXT` | `NULL` | e.g., "2 years", "4 years" |
 | `is_active` | `BOOLEAN` | `NOT NULL DEFAULT true` | Soft-visibility flag for catalog maintenance |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Last update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger |
 
 #### `specializations`
 Focused tracks within a course or pathway (e.g., "Artificial Intelligence" under B.Tech, or "Biotechnology" under B.Sc).
@@ -216,9 +228,9 @@ Focused tracks within a course or pathway (e.g., "Artificial Intelligence" under
 | `summary` | `TEXT` | `NOT NULL` | Description |
 | `is_active` | `BOOLEAN` | `NOT NULL DEFAULT true` | Soft-visibility flag |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Last update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger |
 
-- **Unique Constraint:** `UNIQUE (course_id, slug)`.
+- **Unique Constraints:** `UNIQUE (course_id, slug)` and `UNIQUE (id, course_id)` (required target for composite FKs from `course_careers`, `recommendation_items`, and `saved_courses`).
 
 #### `careers`
 Canonical catalog of career paths and opportunities.
@@ -234,7 +246,7 @@ Canonical catalog of career paths and opportunities.
 | `growth_outlook` | `TEXT` | `NULL` | Qualitative career outlook |
 | `is_active` | `BOOLEAN` | `NOT NULL DEFAULT true` | Soft-visibility flag |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Last update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger |
 
 #### `course_careers`
 Many-to-many mapping linking courses (and optional specializations) to resulting career opportunities.
@@ -243,34 +255,37 @@ Many-to-many mapping linking courses (and optional specializations) to resulting
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | Mapping ID |
 | `course_id` | `UUID` | `NOT NULL`, `FK -> courses(id) ON DELETE CASCADE` | Course/pathway |
-| `specialization_id` | `UUID` | `NULL`, `FK -> specializations(id) ON DELETE CASCADE` | Optional specialization |
+| `specialization_id` | `UUID` | `NULL` | Optional specialization |
 | `career_id` | `UUID` | `NOT NULL`, `FK -> careers(id) ON DELETE CASCADE` | Career opportunity |
 | `relevance_note` | `TEXT` | `NULL` | Brief explanation of how the course connects to the career |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
 
+- **Course/Specialization Consistency Composite FK:** `FOREIGN KEY (specialization_id, course_id) REFERENCES specializations(id, course_id) ON DELETE CASCADE` — guarantees a specialization cannot be mapped under a different course.
 - **Unique Index:** `UNIQUE (course_id, COALESCE(specialization_id, '00000000-0000-0000-0000-000000000000'::uuid), career_id)`.
 
 ---
 
-### 4.5 Personalized Recommendations
+### 4.5 Personalized Recommendations (Immutable History)
 
 #### `recommendation_runs`
-Captures each recommendation generation event tied to a discovery session, preserving full recommendation history.
+Captures each recommendation generation event tied to a discovery session. Immutable once created.
 
 | Column | Type | Constraints | Description |
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | Run ID |
-| `session_id` | `UUID` | `NOT NULL`, `FK -> discovery_sessions(id) ON DELETE CASCADE` | Source discovery session |
+| `session_id` | `UUID` | `NOT NULL` | Source discovery session |
 | `student_id` | `UUID` | `NOT NULL`, `FK -> student_profiles(id) ON DELETE CASCADE` | Owner student |
 | `education_level` | `TEXT` | `NOT NULL`, `CHECK (IN ('10th', '12th'))` | Stage for which recommendations were generated |
 | `summary` | `TEXT` | `NOT NULL` | High-level personalized guidance summary |
-| `ai_provider` | `TEXT` | `NULL` | Provider identifier (for observability, provider-independent) |
+| `ai_provider` | `TEXT` | `NULL` | Provider identifier (provider-independent observability) |
 | `model_name` | `TEXT` | `NULL` | Model identifier used for generation |
 | `prompt_version` | `TEXT` | `NULL` | Internal prompt template version |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Generation timestamp |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Generation timestamp (no `updated_at` — immutable) |
+
+- **Ownership-Safe Composite FK:** `FOREIGN KEY (session_id, student_id) REFERENCES discovery_sessions(id, student_id) ON DELETE CASCADE` — guarantees `recommendation_runs.student_id` owns the referenced `discovery_sessions` row.
 
 #### `recommendation_items`
-Individual primary and alternative recommendations within a `recommendation_runs` record.
+Individual primary and alternative recommendations within a `recommendation_runs` record. Immutable once created.
 
 | Column | Type | Constraints | Description |
 | --- | --- | --- | --- |
@@ -279,16 +294,20 @@ Individual primary and alternative recommendations within a `recommendation_runs
 | `recommendation_tier` | `TEXT` | `NOT NULL`, `CHECK (IN ('primary', 'alternative'))` | Main vs. alternative pathway |
 | `rank_order` | `SMALLINT` | `NOT NULL`, `CHECK (rank_order >= 1)` | Display order within tier |
 | `course_id` | `UUID` | `NULL`, `FK -> courses(id) ON DELETE RESTRICT` | Recommended pathway/course |
-| `specialization_id` | `UUID` | `NULL`, `FK -> specializations(id) ON DELETE RESTRICT` | Optional specialization |
+| `specialization_id` | `UUID` | `NULL` | Optional specialization |
 | `career_id` | `UUID` | `NULL`, `FK -> careers(id) ON DELETE RESTRICT` | Optional associated career |
-| `title_snapshot` | `TEXT` | `NOT NULL` | Human-readable title at recommendation time |
+| `title_snapshot` | `TEXT` | `NOT NULL` | Human-readable title captured at recommendation time |
+| `summary_snapshot` | `TEXT` | `NULL` | Optional catalog summary captured at recommendation time |
 | `explanation` | `TEXT` | `NOT NULL` | Clear explanation grounded in student profile and answers |
 | `aligned_factors` | `JSONB` | `NULL` | Structured list of cited strengths, interests, and subjects (no artificial scores) |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp (no `updated_at` — immutable) |
 
-- **Check Constraint:** `CHECK (course_id IS NOT NULL OR specialization_id IS NOT NULL OR career_id IS NOT NULL)`.
+- **Course/Specialization Consistency:**
+  - `CHECK (specialization_id IS NULL OR course_id IS NOT NULL)` — prevents an orphaned specialization without its parent course.
+  - `FOREIGN KEY (specialization_id, course_id) REFERENCES specializations(id, course_id) ON DELETE RESTRICT` — guarantees `specialization_id` belongs to `course_id`.
+- **Target Presence Check:** `CHECK (course_id IS NOT NULL OR specialization_id IS NOT NULL OR career_id IS NOT NULL)`.
 - **Unique Constraint:** `UNIQUE (run_id, recommendation_tier, rank_order)`.
-- **Deletion Behavior:** `ON DELETE RESTRICT` on catalog FKs prevents accidental deletion of catalog items referenced by historical recommendations (use `is_active = false` to retire catalog entries).
+- **Catalog History Preservation:** `title_snapshot` and `summary_snapshot` preserve what was shown to the student even if catalog wording changes later, while `ON DELETE RESTRICT` prevents deleting referenced catalog items (use `is_active = false` to retire them).
 
 ---
 
@@ -300,10 +319,12 @@ Individual primary and alternative recommendations within a `recommendation_runs
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | Bookmark ID |
 | `student_id` | `UUID` | `NOT NULL`, `FK -> student_profiles(id) ON DELETE CASCADE` | Owner student |
 | `course_id` | `UUID` | `NOT NULL`, `FK -> courses(id) ON DELETE CASCADE` | Bookmarked course/pathway |
-| `specialization_id` | `UUID` | `NULL`, `FK -> specializations(id) ON DELETE SET NULL` | Optional saved specialization |
+| `specialization_id` | `UUID` | `NULL` | Optional saved specialization |
 | `notes` | `TEXT` | `NULL` | Optional personal note |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Bookmark timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger (for note edits) |
 
+- **Course/Specialization Consistency Composite FK:** `FOREIGN KEY (specialization_id, course_id) REFERENCES specializations(id, course_id) ON DELETE SET NULL (specialization_id)` (PostgreSQL 15+ column-specific `SET NULL`) — guarantees a saved specialization belongs to the saved course.
 - **Unique Constraint:** `UNIQUE (student_id, course_id)`.
 
 #### `saved_careers`
@@ -314,21 +335,36 @@ Individual primary and alternative recommendations within a `recommendation_runs
 | `career_id` | `UUID` | `NOT NULL`, `FK -> careers(id) ON DELETE CASCADE` | Bookmarked career |
 | `notes` | `TEXT` | `NULL` | Optional personal note |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Bookmark timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger (for note edits) |
 
 - **Unique Constraint:** `UNIQUE (student_id, career_id)`.
 
 ---
 
-## 5. Indexing Strategy
+## 5. Ownership Consistency & Data Integrity Summary
 
-Beyond primary keys and unique constraints, create targeted B-tree indexes for the primary query paths:
+### 5.1 Composite Foreign Key Matrix
+
+| Child Table | Composite FK | Parent Target | Guarantee |
+| --- | --- | --- | --- |
+| `discovery_sessions` | `(academic_record_id, student_id)` | `academic_records(id, student_id)` | A session cannot reference another student's academic record |
+| `recommendation_runs` | `(session_id, student_id)` | `discovery_sessions(id, student_id)` | A recommendation run's student must own its discovery session |
+| `recommendation_items` | `(specialization_id, course_id)` | `specializations(id, course_id)` | A recommendation item cannot pair a specialization with the wrong course |
+| `saved_courses` | `(specialization_id, course_id)` | `specializations(id, course_id)` | A saved specialization must belong to the saved course |
+| `course_careers` | `(specialization_id, course_id)` | `specializations(id, course_id)` | A course-career mapping cannot pair a specialization with the wrong course |
+
+### 5.2 Timestamp Maintenance & Account Deletion
+- **Automatic `updated_at`:** A shared `BEFORE UPDATE` trigger function (`set_updated_at()`) updates `NEW.updated_at = now()` on all mutable tables (`student_profiles`, `student_attributes`, `academic_records`, `subject_marks`, `discovery_sessions`, `discovery_questions`, `courses`, `specializations`, `careers`, `saved_courses`, `saved_careers`). Immutable tables (`recommendation_runs`, `recommendation_items`, `course_careers`) omit `updated_at`.
+- **Account Deletion Cascade:** Deleting a user in `auth.users` cascades to `student_profiles`, which cascades cleanly to `student_attributes`, `academic_records` (→ `subject_marks`), `discovery_sessions` (→ `discovery_questions`), `recommendation_runs` (→ `recommendation_items`), `saved_courses`, and `saved_careers`. Catalog rows remain untouched.
+
+### 5.3 Indexing Strategy
 
 | Table | Index | Purpose |
 | --- | --- | --- |
-| `student_attributes` | `(student_id, attribute_type)` | Fetch strengths/weaknesses/interests/skills for a student |
+| `student_attributes` | `(student_id, attribute_type)` | Fetch strengths/weaknesses/interests/skills |
 | `academic_records` | `(student_id, education_level)` | Retrieve a student's 10th/12th academic history |
 | `subject_marks` | `(academic_record_id)` | Join subject marks and support RLS parent lookup |
-| `discovery_sessions` | `(student_id, created_at DESC)` | List a student's discovery history newest-first |
+| `discovery_sessions` | `(student_id, created_at DESC)` | List discovery history newest-first |
 | `discovery_questions` | `(session_id, question_order)` | Ordered Q&A retrieval and RLS parent lookup |
 | `recommendation_runs` | `(student_id, created_at DESC)` and `(session_id)` | List recommendation history and lookup by session |
 | `recommendation_items` | `(run_id, recommendation_tier, rank_order)` | Fetch primary/alternative items in order and support RLS |
@@ -342,33 +378,38 @@ Beyond primary keys and unique constraints, create targeted B-tree indexes for t
 
 ## 6. Supabase Row-Level Security (RLS) Architecture
 
-RLS will be **enabled on every table** in the `public` schema. Default PostgreSQL behavior with RLS enabled is deny-all unless an explicit policy permits access.
+RLS is **enabled on every table** in the `public` schema (default deny-all). Policies below apply to the `authenticated` role; `anon` has no access to personal tables.
 
-### 6.1 Policy Matrix
+### 6.1 Operation-Specific Policy Matrix
 
-| Table | Access Pattern | RLS Policy Logic |
-| --- | --- | --- |
-| `student_profiles` | Owner CRUD | `id = auth.uid()` |
-| `student_attributes`, `academic_records`, `discovery_sessions`, `recommendation_runs`, `saved_courses`, `saved_careers` | Owner CRUD | `student_id = auth.uid()` |
-| `subject_marks` | Inherited via `academic_records` | `EXISTS (SELECT 1 FROM academic_records ar WHERE ar.id = subject_marks.academic_record_id AND ar.student_id = auth.uid())` |
-| `discovery_questions` | Inherited via `discovery_sessions` | `EXISTS (SELECT 1 FROM discovery_sessions ds WHERE ds.id = discovery_questions.session_id AND ds.student_id = auth.uid())` |
-| `recommendation_items` | Inherited via `recommendation_runs` | `EXISTS (SELECT 1 FROM recommendation_runs rr WHERE rr.id = recommendation_items.run_id AND rr.student_id = auth.uid())` |
-| `courses`, `specializations`, `careers`, `course_careers` | Read-only for authenticated users; writes restricted | `SELECT` for `authenticated` where `is_active = true` (or all active catalog links). No `INSERT`/`UPDATE`/`DELETE` policies for `anon` or `authenticated` — writes are restricted to trusted migrations or server-side admin operations. |
+| Table | `SELECT` | `INSERT` (`WITH CHECK`) | `UPDATE` (`USING` / `WITH CHECK`) | `DELETE` |
+| --- | --- | --- | --- | --- |
+| `student_profiles` | `id = auth.uid()` | `id = auth.uid()` | `id = auth.uid()` / `id = auth.uid()` | Denied (managed via `auth.users` deletion) |
+| `student_attributes` | `student_id = auth.uid()` | `student_id = auth.uid()` | `student_id = auth.uid()` / `student_id = auth.uid()` | `student_id = auth.uid()` |
+| `academic_records` | `student_id = auth.uid()` | `student_id = auth.uid()` | `student_id = auth.uid()` / `student_id = auth.uid()` | `student_id = auth.uid()` |
+| `subject_marks` | Parent `academic_records.student_id = auth.uid()` | Parent `academic_records.student_id = auth.uid()` | Parent `academic_records.student_id = auth.uid()` (both) | Parent `academic_records.student_id = auth.uid()` |
+| `discovery_sessions` | `student_id = auth.uid()` | `student_id = auth.uid()` | `student_id = auth.uid() AND status = 'in_progress'` / `student_id = auth.uid()` | Denied (preserves discovery history) |
+| `discovery_questions` | Parent `discovery_sessions.student_id = auth.uid()` | Parent `student_id = auth.uid() AND status = 'in_progress'` | Parent `student_id = auth.uid() AND status = 'in_progress'` (both) | Denied (preserves session integrity) |
+| `recommendation_runs` | `student_id = auth.uid()` | `student_id = auth.uid()` AND parent `discovery_sessions.student_id = auth.uid()` | **Denied (immutable)** | **Denied (immutable)** |
+| `recommendation_items` | Parent `recommendation_runs.student_id = auth.uid()` | Parent `recommendation_runs.student_id = auth.uid()` | **Denied (immutable)** | **Denied (immutable)** |
+| `saved_courses` | `student_id = auth.uid()` | `student_id = auth.uid()` | `student_id = auth.uid()` / `student_id = auth.uid()` | `student_id = auth.uid()` |
+| `saved_careers` | `student_id = auth.uid()` | `student_id = auth.uid()` | `student_id = auth.uid()` / `student_id = auth.uid()` | `student_id = auth.uid()` |
+| `courses`, `specializations`, `careers` | `is_active = true` | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) |
+| `course_careers` | Active parent `course` and `career` | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) |
 
 ### 6.2 How FastAPI Authentication and Supabase RLS Work Together
 
 1. **Authentication:** The Next.js frontend (`apps/web/`) authenticates users via Supabase Auth and receives a signed JWT access token.
 2. **API Request:** For protected requests, the frontend sends `Authorization: Bearer <supabase_access_token>` to FastAPI (`apps/api/`).
-3. **Backend Verification:** FastAPI validates the JWT signature, issuer, audience, and expiration, and extracts the verified `sub` claim as `student_id`—never trusting a client-supplied user ID.
+3. **Backend Verification:** FastAPI validates the JWT signature, issuer, audience, and expiration, and derives `student_id` exclusively from the verified `sub` claim—never trusting a client-supplied user ID.
 4. **Database Enforcement (Defense in Depth):**
-   - For user-scoped reads and writes, FastAPI executes queries under the authenticated user's JWT context so Supabase RLS independently enforces row-level ownership at the database layer.
+   - For user-scoped reads and writes, FastAPI executes queries under the authenticated user's JWT context so Supabase RLS independently enforces row-level ownership and immutability at the database layer.
    - The Supabase `service_role` key is **never** exposed to `apps/web/` or returned in any API response; it is reserved strictly for trusted backend administrative workflows (e.g., catalog seeding or migrations).
 
 ### 6.3 Sensitive Student Data & Minimization
 
 - **Collected:** Name, education level (10th/12th), optional board/stream, subject marks, self-described strengths/weaknesses/interests/skills, and discovery answers.
 - **Not collected:** Date of birth, government IDs, phone numbers, home addresses, school roll numbers, or clinical/psychological profiles.
-- **Retention & Deletion:** Deleting a student's `auth.users` account cascades cleanly across all personal tables via `ON DELETE CASCADE`.
 
 ---
 
@@ -376,33 +417,30 @@ RLS will be **enabled on every table** in the `public` schema. Default PostgreSQ
 
 ### Example A: 10th-Standard Student Choosing a Stream/Pathway
 1. Student signs up via Supabase Auth → `student_profiles` row created (`current_education_level = '10th'`).
-2. Student enters 10th board details in `academic_records` (`education_level = '10th'`, `stream = NULL`) and subject marks in `subject_marks` (Mathematics, Science, Social Studies, English).
+2. Student enters 10th board details in `academic_records` (`education_level = '10th'`, `stream = NULL`) and subject marks in `subject_marks`.
 3. Student adds strengths, weaknesses, and interests in `student_attributes`.
 4. Student starts a discovery session → `discovery_sessions` row (`education_level = '10th'`, `status = 'in_progress'`, `max_questions = 10`).
-5. Backend generates 5–10 adaptive questions in `discovery_questions` (`question_order` 1..N); student answers and optionally edits earlier answers before completing the session (`status = 'completed'`).
-6. AI recommendation service generates a `recommendation_runs` row and `recommendation_items` rows:
-   - `primary`: `courses` where `target_education_level = '10th'` (e.g., Science PCM, Commerce with Math) with grounded `explanation` and `aligned_factors`.
-   - `alternative`: Diploma or Humanities pathways.
+5. Backend generates 5–10 adaptive questions in `discovery_questions` (`question_order` 1..N); student answers and optionally edits earlier answers while `in_progress`, then completes the session (`status = 'completed'`, `completed_at = now()`). Answers are now locked.
+6. AI recommendation service inserts an immutable `recommendation_runs` row and `recommendation_items` rows (`primary` and `alternative` 10th pathways with `title_snapshot`, grounded `explanation`, and `aligned_factors`).
 7. Student bookmarks preferred pathways in `saved_courses` and explores linked careers via `course_careers` → `careers`.
 
 ### Example B: 12th-Standard Student Choosing an Undergraduate Course & Career
-1. Student updates `student_profiles` (`current_education_level = '12th'`) and adds a new `academic_records` row (`education_level = '12th'`, `stream = 'Science'`) with 12th `subject_marks` (preserving their earlier 10th record if present).
-2. Student starts a new `discovery_sessions` row (`education_level = '12th'`, linked to the 12th `academic_record_id`), leaving any prior 10th-standard sessions intact.
-3. After completing 5–10 adaptive questions, the backend creates a new `recommendation_runs` row with `recommendation_items` pointing to:
-   - `primary` and `alternative` undergraduate `courses` (`target_education_level = '12th'`), specific `specializations`, and associated `careers`.
+1. Student updates `student_profiles` (`current_education_level = '12th'`) and adds a new `academic_records` row (`education_level = '12th'`, `stream = 'Science'`) with 12th `subject_marks` (preserving their earlier 10th record).
+2. Student starts a new `discovery_sessions` row (`education_level = '12th'`, linked to the 12th `academic_record_id`), leaving prior 10th sessions intact.
+3. After completing 5–10 adaptive questions, the backend inserts a new immutable `recommendation_runs` row with `recommendation_items` pointing to `primary` and `alternative` undergraduate `courses`, valid `specializations` of those courses, and associated `careers`.
 4. Student saves favorite courses in `saved_courses` and target roles in `saved_careers`.
 
 ---
 
-## 8. Key Design Decisions & Trade-Offs
+## 8. Design Decisions, Trade-Offs & Remaining Limitations
 
-1. **Single `courses` table for 10th pathways and 12th undergraduate courses (`target_education_level`):**
-   - *Why:* Both 10th streams/diplomas and 12th degrees share identical catalog metadata, specialization hierarchies, recommendation linking, and bookmarking. Keeping them in one table avoids duplicate join tables (`saved_pathways` vs. `saved_courses`) while `target_education_level` cleanly separates 10th and 12th queries.
-2. **Normalized `student_attributes` instead of JSONB arrays on `student_profiles`:**
-   - *Why:* Enables clean CRUD, deduplication via unique indexes, and structured querying by `attribute_type` without rewriting the entire profile row.
-3. **Selective use of `JSONB`:**
-   - Restricted to genuinely variable structures (`discovery_questions.options`, `discovery_questions.selected_options`, `careers.typical_roles`, `recommendation_items.aligned_factors`). All relational links, ownership keys, and filterable fields remain strongly typed SQL columns.
-4. **Immutable `recommendation_runs` + `title_snapshot`:**
-   - Preserves historical accuracy even if catalog titles are later refined, while `ON DELETE RESTRICT` protects catalog integrity.
-5. **Deferred AI chat history:**
-   - Keeping `ai_conversations` / `ai_messages` out of the initial MVP avoids premature complexity while `student_profiles.id` and `recommendation_runs.id` provide clean foreign-key anchor points when chat is added later.
+### Key Design Decisions
+1. **Single `courses` table for 10th pathways and 12th undergraduate courses (`target_education_level`):** Avoids duplicating specialization, recommendation, and bookmark join tables while cleanly separating 10th and 12th queries.
+2. **Normalized `student_attributes` instead of JSONB arrays:** Enables clean CRUD, deduplication, and structured querying by `attribute_type`.
+3. **Selective use of `JSONB`:** Restricted to genuinely variable structures (`discovery_questions.options`, `discovery_questions.selected_options`, `careers.typical_roles`, `recommendation_items.aligned_factors`).
+4. **Immutable recommendation history + snapshots:** `title_snapshot` and `summary_snapshot` preserve historical accuracy even if catalog titles/summaries are refined later.
+
+### Remaining Design Limitations (To Enforce in Migrations or Application Layer)
+1. **Education-level alignment across tables:** Composite FKs enforce ownership, but validating that `discovery_sessions.education_level` matches a linked `academic_records.education_level`, or that `recommendation_items.course_id` matches `recommendation_runs.education_level`, is best enforced in FastAPI service validation (or optional triggers) to avoid overly rigid multi-column FKs.
+2. **Completed-session prerequisite for recommendations:** Enforcing that a `recommendation_runs` row is only generated from a `completed` discovery session can be checked in both FastAPI and the `INSERT` RLS `WITH CHECK` policy when migrations are written.
+3. **Catalog retirement vs. historical visibility:** Because `courses` RLS filters `is_active = true` for general browsing, historical `recommendation_items` rely on `title_snapshot` and `summary_snapshot` so retired catalog items remain readable in past recommendations without exposing retired entries in active catalog searches.
