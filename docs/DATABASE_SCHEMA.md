@@ -1,6 +1,6 @@
 # CareerLens Database Architecture & Schema Design
 
-> **Status:** Design specification (Phase 1, Task 7 — updated after architecture & security review). No SQL migrations or Supabase tables have been created yet. This document is the blueprint for upcoming Supabase migrations in `supabase/`.
+> **Status:** Design specification (no live database is connected yet, and no migration revisions have been generated). **Alembic** (`apps/api/alembic/versions/`) is the single source of truth for all future database migrations—including tables, constraints, indexes, PostgreSQL functions, triggers, RLS policies, and grants. SQLAlchemy 2.x manages application-side database interaction, while Supabase provides hosted PostgreSQL and Supabase Auth (no separate `supabase/migrations/` system is used).
 
 ## 1. Design Goals & Principles
 

@@ -35,8 +35,16 @@ cp .env.example .env
 | `ENVIRONMENT` | `development` | Runtime environment (`development`, `staging`, `production`) |
 | `API_V1_PREFIX` | `/api/v1` | Prefix for versioned business endpoints |
 | `CORS_ORIGINS` | `["http://localhost:3000"]` | JSON list of allowed frontend origins |
+| `DATABASE_URL` | *(unset)* | Optional PostgreSQL connection URL (`postgresql+psycopg://...`) |
 
 Never commit `.env` files or real credentials.
+
+## Database & Migrations Foundation
+
+- **ORM & Driver:** SQLAlchemy 2.x (`async`) with `psycopg` (v3) in `app/db/`.
+- **Migrations (Single Source of Truth):** Alembic is configured under `apps/api/` (`alembic.ini`, `alembic/env.py`, and `alembic/versions/`). All future schema changes—tables, constraints, indexes, PostgreSQL functions, triggers, RLS policies, and grants—will be managed exclusively via Alembic revisions in `apps/api/alembic/versions/`.
+- **Hosted Infrastructure:** Supabase will supply the hosted PostgreSQL database and Supabase Auth; no separate `supabase/migrations/` system is used.
+- **Current Stage:** No live database is connected yet, and no migration revisions have been generated. The application starts and runs tests without `DATABASE_URL` set.
 
 ## Running Locally
 

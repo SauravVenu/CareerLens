@@ -64,12 +64,11 @@ As implementation progresses, the repository is structured around clear ownershi
 ```text
 CareerLens/
 ├── apps/
-│   ├── web/               # Next.js, React, TypeScript, Tailwind CSS frontend (planned)
-│   └── api/               # FastAPI Python backend and modular AI layer (planned)
-├── supabase/              # Database migrations and Supabase configuration (planned)
+│   ├── web/               # Next.js, React, TypeScript, Tailwind CSS frontend
+│   └── api/               # FastAPI Python backend, SQLAlchemy 2.x, Alembic migrations (alembic/versions/), and modular AI layer
 ├── docs/                  # Project documentation
 ├── .gitignore
 └── README.md
 ```
 
-*Note: Application and infrastructure directories (`apps/web/`, `apps/api/`, `supabase/`) will be scaffolded in upcoming setup tasks.*
+*Note: **Alembic** (`apps/api/alembic/versions/`) is the single source of truth for all database migrations (tables, constraints, triggers, RLS policies, and grants). SQLAlchemy 2.x handles application database interaction, while Supabase provides the hosted PostgreSQL database and Supabase Auth—do not create a second migration system under `supabase/migrations/`. No live database is connected yet.*
