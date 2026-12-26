@@ -382,27 +382,38 @@ Individual primary and alternative recommendations within a `recommendation_runs
 
 ## 6. Supabase Row-Level Security (RLS) & Privilege Architecture
 
-RLS is **enabled on every table** in the `public` schema (default deny-all). Because RLS policies evaluate **row-level visibility** and do **not** revoke underlying SQL table/column grants, migrations must explicitly reset default privileges (`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;` and `ALTER DEFAULT PRIVILEGES`) and grant only least-privilege table and column permissions.
+RLS is **enabled on every table** in the `public` schema (default deny-all). Because RLS policies evaluate **row-level visibility** and do **not** revoke underlying SQL grants—and because PostgreSQL grants `EXECUTE` on new functions to `PUBLIC` by default—migrations must explicitly strip both existing-object and future-object default privileges before granting least-privilege permissions:
+
+1. **Existing objects:**
+   - `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;`
+   - `REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;`
+   - `REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;`
+2. **Future objects (scoped to the migration-executing role, e.g. `postgres`):**
+   - `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated, service_role;`
+   - `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated, service_role;`
+   - `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM PUBLIC, anon, authenticated, service_role;`
+3. **Explicit least-privilege grants:** After revocation, grant only the exact table, column, and function permissions listed below.
 
 ### 6.1 Explicit PostgreSQL Role Privileges (`GRANT` / `REVOKE`)
 
-| Table | `anon` | `authenticated` | `service_role` (Path B / Admin) |
+| Table | `anon` | `authenticated` (Path A) | `service_role` (Path B — Least Privilege) |
 | --- | --- | --- | --- |
-| `student_profiles` | None | `SELECT`, `INSERT`, `UPDATE (full_name, current_education_level, board_or_curriculum, self_description)` | Full (admin/support only) |
-| `student_attributes` | None | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Full |
-| `academic_records` | None | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Full |
-| `subject_marks` | None | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Full |
-| `discovery_sessions` | None | `SELECT` only | `SELECT`, `INSERT`, `UPDATE` (lifecycle trigger enforced) |
-| `discovery_questions` | None | `SELECT`, `UPDATE (answer_text, selected_options, answered_at)` only | `SELECT`, `INSERT` (lifecycle trigger enforced) |
-| `recommendation_runs` | None | `SELECT` only | `SELECT`, `INSERT` (immutability trigger blocks `UPDATE`; no app-level `DELETE`) |
-| `recommendation_items` | None | `SELECT` only | `SELECT`, `INSERT` (immutability trigger blocks `UPDATE`; no app-level `DELETE`) |
-| `saved_courses` | None | `SELECT`, `INSERT`, `UPDATE (specialization_id, notes)`, `DELETE` | Full |
-| `saved_careers` | None | `SELECT`, `INSERT`, `UPDATE (notes)`, `DELETE` | Full |
-| `courses`, `specializations`, `careers`, `course_careers` | None | `SELECT` only | `SELECT`, `INSERT`, `UPDATE`, `DELETE` (admin/migrations) |
+| `student_profiles` | None | `SELECT`, `INSERT`, `UPDATE (full_name, current_education_level, board_or_curriculum, self_description)` | `SELECT` only (context read for Path B) |
+| `student_attributes` | None | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | `SELECT` only (context read for Path B) |
+| `academic_records` | None | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | `SELECT` only (context read for Path B) |
+| `subject_marks` | None | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | `SELECT` only (context read for Path B) |
+| `discovery_sessions` | None | `SELECT` only | `SELECT`, `INSERT`, `UPDATE (status, completed_at)` (no `DELETE`; lifecycle trigger enforced) |
+| `discovery_questions` | None | `SELECT`, `UPDATE (answer_text, selected_options, answered_at)` only | `SELECT`, `INSERT` (no `UPDATE`, no `DELETE`; `BEFORE INSERT` trigger enforced) |
+| `recommendation_runs` | None | `SELECT` only | `SELECT`, `INSERT` only (`UPDATE` and `DELETE` explicitly revoked) |
+| `recommendation_items` | None | `SELECT` only | `SELECT`, `INSERT` only (`UPDATE` and `DELETE` explicitly revoked) |
+| `saved_courses` | None | `SELECT`, `INSERT`, `UPDATE (specialization_id, notes)`, `DELETE` | None (student-only via Path A) |
+| `saved_careers` | None | `SELECT`, `INSERT`, `UPDATE (notes)`, `DELETE` | None (student-only via Path A) |
+| `courses`, `specializations`, `careers`, `course_careers` | None | `SELECT` only | `SELECT`, `INSERT`, `UPDATE`, `DELETE` (admin catalog maintenance; `ON DELETE RESTRICT` protects referenced history) |
 
-**Recommendation Immutability Scope:**
-- **`UPDATE`:** Strictly immutable for **both** students (`REVOKE UPDATE`) and privileged backend operations (unconditional `BEFORE UPDATE` trigger raises an exception on `recommendation_runs` and `recommendation_items`).
-- **`DELETE`:** Denied to students (`REVOKE DELETE`). Direct backend deletion is prohibited by policy and application design; rows are deleted **only** via `ON DELETE CASCADE` when a student's `auth.users` account is deleted, keeping retention and account-deletion behavior consistent.
+**Recommendation Immutability & `DELETE` Protection:**
+- **`UPDATE`:** Explicitly revoked (`REVOKE UPDATE ON recommendation_runs, recommendation_items FROM PUBLIC, anon, authenticated, service_role;`) and backed by an unconditional `BEFORE UPDATE` trigger raising an exception.
+- **`DELETE`:** Explicitly revoked (`REVOKE DELETE ON recommendation_runs, recommendation_items FROM PUBLIC, anon, authenticated, service_role;`)—we do **not** rely solely on application code or RLS, since `service_role` bypasses RLS.
+- **Account-Deletion Cascade:** Deleting a user in `auth.users` (executed by Supabase Auth's internal privileged owner role) cascades through `student_profiles` to `recommendation_runs` and `recommendation_items` via `ON DELETE CASCADE`. This cascade behavior **must be verified during migration testing** to confirm `auth.users` deletion succeeds while direct `service_role` deletes remain blocked.
 
 ### 6.2 Operation-Specific RLS Policy Matrix (`authenticated` Role)
 
@@ -448,7 +459,7 @@ CareerLens initializes **two completely separate Supabase clients** in FastAPI (
 - **Frontend (`apps/web/`):** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (public only; no secret key).
 - **Backend (`apps/api/`):** `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (Path A), `SUPABASE_SECRET_KEY` (Path B, server-only; never committed to Git).
 
-### 6.3 Sensitive Student Data & Minimization
+### 6.4 Sensitive Student Data & Minimization
 
 - **Collected:** Name, education level (10th/12th), optional board/stream, subject marks, self-described strengths/weaknesses/interests/skills, and discovery answers.
 - **Not collected:** Date of birth, government IDs, phone numbers, home addresses, school roll numbers, or clinical/psychological profiles.
