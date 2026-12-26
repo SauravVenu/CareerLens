@@ -384,15 +384,18 @@ Individual primary and alternative recommendations within a `recommendation_runs
 
 RLS is **enabled on every table** in the `public` schema (default deny-all). Because RLS policies evaluate **row-level visibility** and do **not** revoke underlying SQL grants—and because PostgreSQL grants `EXECUTE` on new functions to `PUBLIC` by default—migrations must explicitly strip both existing-object and future-object default privileges before granting least-privilege permissions:
 
-1. **Existing objects:**
+1. **Existing objects in `public`:**
    - `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;`
    - `REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;`
-   - `REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;`
-2. **Future objects (scoped to the migration-executing role, e.g. `postgres`):**
-   - `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated, service_role;`
-   - `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated, service_role;`
-   - `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM PUBLIC, anon, authenticated, service_role;`
-3. **Explicit least-privilege grants:** After revocation, grant only the exact table, column, and function permissions listed below.
+   - `REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;` (revokes privileges on functions that already exist in `public`).
+2. **Future objects (global vs. schema-scoped defaults for `postgres`):**
+   - **Global `PUBLIC EXECUTE` default (unscoped):** `ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;` — must **not** include `IN SCHEMA public`, because PostgreSQL's built-in `EXECUTE` grant to `PUBLIC` on newly created functions is a global default rather than a schema-scoped default.
+   - **Schema-scoped defaults in `public`:**
+     - `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated, service_role;`
+     - `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated, service_role;`
+     - `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM PUBLIC, anon, authenticated, service_role;`
+   - **Role-scoping & extension note:** These `ALTER DEFAULT PRIVILEGES FOR ROLE postgres` statements apply **only** to objects created by `postgres` (the migration role), not to objects created by Supabase's internal `supabase_admin` role; they do not override internal role defaults. Extension-owned objects should be installed outside `public` (e.g., in `extensions`) where practical.
+3. **Explicit least-privilege grants:** After revocation, grant only the exact table, column, and function permissions required by each application role. Any application-facing helper or RPC function that legitimately requires execution must receive an explicit, narrowly scoped `GRANT EXECUTE ON FUNCTION <schema>.<fn>(<args>) TO <role>;`—never broad function execution grants.
 
 ### 6.1 Explicit PostgreSQL Role Privileges (`GRANT` / `REVOKE`)
 
