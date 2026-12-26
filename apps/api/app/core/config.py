@@ -1,4 +1,5 @@
 from functools import lru_cache
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -36,7 +37,7 @@ class Settings(BaseSettings):
     @field_validator("supabase_url", mode="before")
     @classmethod
     def validate_supabase_url(cls, value: str | None) -> str | None:
-        """Validate Supabase project URL format when provided."""
+        """Validate Supabase URL: require HTTPS for non-local hosts, allow HTTP only on loopback."""
         if value is None:
             return None
         if isinstance(value, str):
@@ -46,6 +47,11 @@ class Settings(BaseSettings):
             parsed = urlparse(stripped)
             if parsed.scheme not in ALLOWED_HTTP_SCHEMES or not parsed.hostname:
                 raise ValueError("SUPABASE_URL must be a valid http(s) URL with a hostname.")
+            if parsed.scheme == "http" and not _is_local_host(parsed.hostname):
+                raise ValueError(
+                    "SUPABASE_URL must use https for non-local hosts "
+                    "(http is permitted only for localhost or loopback addresses)."
+                )
             return stripped
         raise ValueError("SUPABASE_URL must be a string.")
 
@@ -96,6 +102,17 @@ class Settings(BaseSettings):
         if self.environment.lower() == "production" and "*" in self.cors_origins:
             raise ValueError("Wildcard '*' CORS origin is not permitted in production.")
         return self
+
+
+def _is_local_host(hostname: str) -> bool:
+    """Return True if hostname is localhost or a loopback IP address."""
+    normalized = hostname.strip().lower().rstrip(".")
+    if normalized == "localhost":
+        return True
+    try:
+        return ip_address(normalized).is_loopback
+    except ValueError:
+        return False
 
 
 @lru_cache

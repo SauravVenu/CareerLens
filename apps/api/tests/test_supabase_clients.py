@@ -1,10 +1,9 @@
 import logging
-from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
-from app.core import supabase as supabase_module
 from app.core.config import Settings
 from app.core.supabase import (
     SupabaseConfigurationError,
@@ -47,40 +46,39 @@ def test_missing_supabase_settings_raise_clear_errors() -> None:
         create_privileged_supabase_client(settings=url_only)
 
 
-def test_path_a_and_path_b_use_separate_credentials_and_isolate_tokens(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    mock_create_client = MagicMock(side_effect=[MagicMock(name="path_a"), MagicMock(name="path_b")])
-    monkeypatch.setattr(supabase_module, "create_client", mock_create_client)
-
+def test_real_sdk_clients_verify_effective_postgrest_headers_and_isolation() -> None:
     settings = Settings(
         supabase_url="https://placeholder.supabase.co",
         supabase_publishable_key="sb_publishable_placeholder_key",
         supabase_secret_key="sb_secret_placeholder_key",
     )
 
-    student_token = "verified-student-jwt-placeholder"
-    student_client = create_student_supabase_client(student_token, settings=settings)
+    student_token_a = "verified-student-jwt-a"
+    student_token_b = "verified-student-jwt-b"
+
+    client_a = create_student_supabase_client(student_token_a, settings=settings)
+    client_b = create_student_supabase_client(student_token_b, settings=settings)
     privileged_client = create_privileged_supabase_client(settings=settings)
 
-    assert student_client is not privileged_client
-    assert mock_create_client.call_count == 2
+    assert client_a is not client_b
+    assert client_a is not privileged_client
 
-    # Path A: publishable key + student JWT in Authorization header, no persistence/refresh
-    path_a_args, path_a_kwargs = mock_create_client.call_args_list[0]
-    assert path_a_args == ("https://placeholder.supabase.co", "sb_publishable_placeholder_key")
-    path_a_opts = path_a_kwargs["options"]
-    assert path_a_opts.auto_refresh_token is False
-    assert path_a_opts.persist_session is False
-    assert path_a_opts.headers.get("Authorization") == f"Bearer {student_token}"
+    # Path A: effective PostgREST Authorization uses student JWT while apikey stays publishable
+    headers_a = client_a.postgrest.headers
+    assert headers_a["Authorization"] == f"Bearer {student_token_a}"
+    assert headers_a["apikey"] == "sb_publishable_placeholder_key"
+    assert headers_a["apikey"] != student_token_a
 
-    # Path B: secret key only, no student JWT attached, no persistence/refresh
-    path_b_args, path_b_kwargs = mock_create_client.call_args_list[1]
-    assert path_b_args == ("https://placeholder.supabase.co", "sb_secret_placeholder_key")
-    path_b_opts = path_b_kwargs["options"]
-    assert path_b_opts.auto_refresh_token is False
-    assert path_b_opts.persist_session is False
-    assert "Authorization" not in (path_b_opts.headers or {})
+    # Per-request isolation: second student's JWT does not mutate the first client
+    headers_b = client_b.postgrest.headers
+    assert headers_b["Authorization"] == f"Bearer {student_token_b}"
+    assert headers_a["Authorization"] == f"Bearer {student_token_a}"
+
+    # Path B: uses secret key and never receives any student JWT
+    headers_priv = privileged_client.postgrest.headers
+    assert headers_priv["apikey"] == "sb_secret_placeholder_key"
+    assert student_token_a not in headers_priv.get("Authorization", "")
+    assert student_token_b not in headers_priv.get("Authorization", "")
 
 
 def test_path_a_rejects_empty_student_token() -> None:
@@ -92,8 +90,43 @@ def test_path_a_rejects_empty_student_token() -> None:
         create_student_supabase_client("   ", settings=settings)
 
 
+@pytest.mark.parametrize(
+    "valid_url",
+    [
+        "https://placeholder.supabase.co",
+        "http://localhost:54321",
+        "http://127.0.0.1:54321",
+        "http://[::1]:54321",
+    ],
+)
+def test_supabase_url_accepts_https_and_local_http(valid_url: str) -> None:
+    settings = Settings(supabase_url=valid_url)
+    assert settings.supabase_url == valid_url
+
+
+@pytest.mark.parametrize(
+    "invalid_url",
+    [
+        "http://placeholder.supabase.co",
+        "http://10.0.0.5:54321",
+        "ftp://placeholder.supabase.co",
+        "not-a-valid-url",
+    ],
+)
+def test_supabase_url_rejects_insecure_or_invalid_urls(invalid_url: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(supabase_url=invalid_url)
+
+
+def test_supabase_url_validation_does_not_leak_credentials() -> None:
+    secret_marker = "url_secret_do_not_leak_777"
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(supabase_url=f"http://user:{secret_marker}@placeholder.supabase.co")
+
+    assert secret_marker not in str(exc_info.value)
+
+
 def test_credentials_never_appear_in_repr_errors_or_logs(
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     pub_marker = "sb_publishable_do_not_leak_999"
@@ -110,7 +143,6 @@ def test_credentials_never_appear_in_repr_errors_or_logs(
     assert pub_marker not in settings_repr
     assert sec_marker not in settings_repr
 
-    monkeypatch.setattr(supabase_module, "create_client", MagicMock(return_value=MagicMock()))
     with caplog.at_level(logging.DEBUG):
         create_student_supabase_client(jwt_marker, settings=settings)
         create_privileged_supabase_client(settings=settings)

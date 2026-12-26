@@ -47,9 +47,10 @@ def create_student_supabase_client(
     options = ClientOptions(
         auto_refresh_token=False,
         persist_session=False,
-        headers={"Authorization": f"Bearer {token}"},
     )
-    return create_client(url, cfg.supabase_publishable_key.get_secret_value(), options=options)
+    client = create_client(url, cfg.supabase_publishable_key.get_secret_value(), options=options)
+    client.postgrest.auth(token)
+    return client
 
 
 def create_privileged_supabase_client(settings: Settings | None = None) -> Client:
