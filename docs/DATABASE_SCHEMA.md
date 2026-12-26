@@ -193,11 +193,11 @@ Because PostgreSQL RLS restricts **rows** rather than individual **columns**, pr
 | Rule | Enforcement Mechanism |
 | --- | --- |
 | Maximum 10 questions & no duplicate ordering | **DB Constraints:** `CHECK (question_order BETWEEN 1 AND 10)` and `UNIQUE (session_id, question_order)` |
-| `question_order <= session.max_questions` | **Trigger (`BEFORE INSERT` on `discovery_questions`):** Validates against parent `discovery_sessions.max_questions` |
+| Questions can ONLY be inserted while parent session is `in_progress` and `question_order <= max_questions` | **FastAPI Path B Pre-Check + Trigger (`BEFORE INSERT` on `discovery_questions`):** Both reject any insert—including via Path B (`service_role`)—if parent `discovery_sessions.status <> 'in_progress'` or `question_order > parent.max_questions` |
 | `completed_at` present iff `status = 'completed'` | **DB Constraint:** `CHECK ((status = 'completed' AND completed_at IS NOT NULL) OR (status <> 'completed' AND completed_at IS NULL))` |
 | Students can edit ONLY their answers (`answer_text`, `selected_options`, `answered_at`) while `in_progress` | **Column Privileges:** `REVOKE UPDATE ON discovery_questions FROM authenticated; GRANT UPDATE (answer_text, selected_options, answered_at) ON discovery_questions TO authenticated;` **+ RLS (`UPDATE`):** requires parent `student_id = auth.uid() AND status = 'in_progress'` **+ Trigger (`BEFORE UPDATE`):** blocks changes to `prompt_text`, `question_type`, `options`, `question_order`, `session_id` and blocks edits when `status <> 'in_progress'` |
-| Only trusted backend can create adaptive questions | **Privileges & RLS:** `INSERT` on `discovery_questions` is denied to `authenticated`/`anon`; FastAPI creates questions via a trusted server-side operation after verifying the student's JWT |
-| Students cannot tamper with `max_questions`, `education_level`, `status`, or `completed_at` | **Privileges:** `REVOKE INSERT, UPDATE, DELETE ON discovery_sessions FROM authenticated;` (students have `SELECT` only; FastAPI manages session creation and lifecycle transitions) **+ Trigger (`BEFORE UPDATE` on `discovery_sessions`):** locks `student_id`, `education_level`, `max_questions`, and `started_at`; allows only `in_progress -> completed` or `in_progress -> abandoned`; auto-sets `completed_at = now()` on completion; blocks all updates once `completed` or `abandoned` |
+| Only trusted backend can create adaptive questions | **Privileges:** `REVOKE INSERT ON discovery_questions FROM anon, authenticated;` — FastAPI creates questions via Path B after verifying the student's JWT |
+| Session immutability & lifecycle transitions | **Privileges:** `REVOKE INSERT, UPDATE, DELETE ON discovery_sessions FROM anon, authenticated;` (students have `SELECT` only). **Trigger (`BEFORE UPDATE` on `discovery_sessions`):** locks `student_id`, `education_level`, `academic_record_id` (immutable after creation, except when PostgreSQL cascades `ON DELETE SET NULL (academic_record_id)`), `max_questions`, and `started_at`. **Only mutable fields:** `status` (`in_progress -> completed` or `in_progress -> abandoned`), `completed_at` (auto-set to `now()` on `completed`), and `updated_at` (via `set_updated_at()`). Once `completed` or `abandoned`, all further updates are rejected. |
 
 ---
 
@@ -382,52 +382,71 @@ Individual primary and alternative recommendations within a `recommendation_runs
 
 ## 6. Supabase Row-Level Security (RLS) & Privilege Architecture
 
-RLS is **enabled on every table** in the `public` schema (default deny-all). Because RLS enforces **row-level** access only, it is paired with **table/column-level SQL privileges (`GRANT`/`REVOKE`)** and **database triggers** where column immutability or lifecycle rules apply. Policies below apply to the `authenticated` role; `anon` has no access to personal tables.
+RLS is **enabled on every table** in the `public` schema (default deny-all). Because RLS policies evaluate **row-level visibility** and do **not** revoke underlying SQL table/column grants, migrations must explicitly reset default privileges (`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;` and `ALTER DEFAULT PRIVILEGES`) and grant only least-privilege table and column permissions.
 
-### 6.1 Operation-Specific RLS & Privilege Matrix
+### 6.1 Explicit PostgreSQL Role Privileges (`GRANT` / `REVOKE`)
 
-| Table | `SELECT` | `INSERT` (`WITH CHECK`) | `UPDATE` (`USING` / `WITH CHECK` & Columns) | `DELETE` |
+| Table | `anon` | `authenticated` | `service_role` (Path B / Admin) |
+| --- | --- | --- | --- |
+| `student_profiles` | None | `SELECT`, `INSERT`, `UPDATE (full_name, current_education_level, board_or_curriculum, self_description)` | Full (admin/support only) |
+| `student_attributes` | None | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Full |
+| `academic_records` | None | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Full |
+| `subject_marks` | None | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Full |
+| `discovery_sessions` | None | `SELECT` only | `SELECT`, `INSERT`, `UPDATE` (lifecycle trigger enforced) |
+| `discovery_questions` | None | `SELECT`, `UPDATE (answer_text, selected_options, answered_at)` only | `SELECT`, `INSERT` (lifecycle trigger enforced) |
+| `recommendation_runs` | None | `SELECT` only | `SELECT`, `INSERT` (immutability trigger blocks `UPDATE`; no app-level `DELETE`) |
+| `recommendation_items` | None | `SELECT` only | `SELECT`, `INSERT` (immutability trigger blocks `UPDATE`; no app-level `DELETE`) |
+| `saved_courses` | None | `SELECT`, `INSERT`, `UPDATE (specialization_id, notes)`, `DELETE` | Full |
+| `saved_careers` | None | `SELECT`, `INSERT`, `UPDATE (notes)`, `DELETE` | Full |
+| `courses`, `specializations`, `careers`, `course_careers` | None | `SELECT` only | `SELECT`, `INSERT`, `UPDATE`, `DELETE` (admin/migrations) |
+
+**Recommendation Immutability Scope:**
+- **`UPDATE`:** Strictly immutable for **both** students (`REVOKE UPDATE`) and privileged backend operations (unconditional `BEFORE UPDATE` trigger raises an exception on `recommendation_runs` and `recommendation_items`).
+- **`DELETE`:** Denied to students (`REVOKE DELETE`). Direct backend deletion is prohibited by policy and application design; rows are deleted **only** via `ON DELETE CASCADE` when a student's `auth.users` account is deleted, keeping retention and account-deletion behavior consistent.
+
+### 6.2 Operation-Specific RLS Policy Matrix (`authenticated` Role)
+
+| Table | `SELECT` (`USING`) | `INSERT` (`WITH CHECK`) | `UPDATE` (`USING` / `WITH CHECK`) | `DELETE` (`USING`) |
 | --- | --- | --- | --- | --- |
-| `student_profiles` | `id = auth.uid()` | `id = auth.uid()` | `id = auth.uid()` / `id = auth.uid()` (cannot change `id`) | Denied (managed via `auth.users` deletion) |
+| `student_profiles` | `id = auth.uid()` | `id = auth.uid()` | `id = auth.uid()` / `id = auth.uid()` | No policy (denied) |
 | `student_attributes` | `student_id = auth.uid()` | `student_id = auth.uid()` | `student_id = auth.uid()` / `student_id = auth.uid()` | `student_id = auth.uid()` |
 | `academic_records` | `student_id = auth.uid()` | `student_id = auth.uid()` | `student_id = auth.uid()` / `student_id = auth.uid()` | `student_id = auth.uid()` |
 | `subject_marks` | Parent `academic_records.student_id = auth.uid()` | Parent `academic_records.student_id = auth.uid()` | Parent `academic_records.student_id = auth.uid()` (both) | Parent `academic_records.student_id = auth.uid()` |
-| `discovery_sessions` | `student_id = auth.uid()` | **Denied to `authenticated`** (trusted backend only) | **Denied to `authenticated`** (trusted backend transitions `in_progress -> completed/abandoned`; trigger locks terminal states & immutable fields) | **Denied** (preserves discovery history) |
-| `discovery_questions` | Parent `discovery_sessions.student_id = auth.uid()` | **Denied to `authenticated`** (trusted backend creates adaptive questions) | Parent `student_id = auth.uid() AND status = 'in_progress'` (both); **column-restricted** to `answer_text`, `selected_options`, `answered_at` only | **Denied** (preserves session integrity) |
-| `recommendation_runs` | `student_id = auth.uid()` | **Denied to `authenticated`/`anon`** (`REVOKE INSERT`; trusted backend `service_role` only after verifying JWT, session ownership, `status = 'completed'`, and `education_level` match) | **Denied** (no policy + `REVOKE UPDATE` + `BEFORE UPDATE` immutability trigger) | **Denied** (no policy + `REVOKE DELETE`; cascades only on `auth.users` deletion) |
-| `recommendation_items` | Parent `recommendation_runs.student_id = auth.uid()` | **Denied to `authenticated`/`anon`** (`REVOKE INSERT`; trusted backend `service_role` only within the same run after validating catalog & course/specialization links) | **Denied** (no policy + `REVOKE UPDATE` + `BEFORE UPDATE` immutability trigger) | **Denied** (no policy + `REVOKE DELETE`; cascades only on `auth.users` deletion) |
+| `discovery_sessions` | `student_id = auth.uid()` | No policy (Path B only) | No policy (Path B only) | No policy (denied) |
+| `discovery_questions` | Parent `discovery_sessions.student_id = auth.uid()` | No policy (Path B only) | Parent `student_id = auth.uid() AND status = 'in_progress'` (both) | No policy (denied) |
+| `recommendation_runs` | `student_id = auth.uid()` | No policy (Path B only) | No policy (immutable) | No policy (denied) |
+| `recommendation_items` | Parent `recommendation_runs.student_id = auth.uid()` | No policy (Path B only) | No policy (immutable) | No policy (denied) |
 | `saved_courses` | `student_id = auth.uid()` | `student_id = auth.uid()` | `student_id = auth.uid()` / `student_id = auth.uid()` | `student_id = auth.uid()` |
 | `saved_careers` | `student_id = auth.uid()` | `student_id = auth.uid()` | `student_id = auth.uid()` / `student_id = auth.uid()` | `student_id = auth.uid()` |
-| `courses`, `specializations`, `careers` | `is_active = true` | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) |
-| `course_careers` | Active parent `course` and `career` | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) |
+| `courses`, `specializations`, `careers` | `is_active = true` | No policy (admin only) | No policy (admin only) | No policy (admin only) |
+| `course_careers` | Active parent `course` and `career` | No policy (admin only) | No policy (admin only) | No policy (admin only) |
 
-### 6.2 Two Distinct Database Access Paths
+### 6.3 Two Distinct Database Access Paths & Supabase Key Convention
 
-CareerLens separates database access into two explicit paths so that students cannot bypass backend workflows (e.g., forging recommendations or altering discovery session state) while keeping normal student CRUD protected by RLS.
+CareerLens initializes **two completely separate Supabase clients** in FastAPI (`apps/api/`) and never mixes their credentials or headers:
 
-#### Path A: Normal Student Operations (User JWT Context + RLS)
-Used for: `student_profiles`, `student_attributes`, `academic_records`, `subject_marks`, `saved_courses`, `saved_careers`, reading `discovery_sessions` / `discovery_questions` / `recommendation_runs` / `recommendation_items`, reading active catalog tables, and editing student answers (`answer_text`, `selected_options`, `answered_at`) on `discovery_questions` while `status = 'in_progress'`.
+#### Path A: User-Scoped Client (Student JWT + RLS)
+- **Initialization:** Uses `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_...`) with the student's verified access token attached (`Authorization: Bearer <supabase_access_token>`).
+- **Used for:** Normal student CRUD (`student_profiles`, `student_attributes`, `academic_records`, `subject_marks`, `saved_courses`, `saved_careers`), reading `discovery_sessions`, `discovery_questions`, `recommendation_runs`, `recommendation_items`, active catalog tables, and updating student answer columns on `in_progress` `discovery_questions`.
+- **Enforcement:** FastAPI verifies the JWT first; PostgreSQL RLS and least-privilege table/column `GRANT`s enforce row and column isolation.
 
-1. The Next.js frontend (`apps/web/`) authenticates via Supabase Auth and sends `Authorization: Bearer <supabase_access_token>` to FastAPI (`apps/api/`). `apps/web/` holds only the public anon key—**never** `service_role` credentials.
-2. FastAPI validates the JWT signature, issuer, audience, and expiration, and derives `student_id` exclusively from the verified `sub` claim.
-3. FastAPI executes these queries under the authenticated user's JWT context (`authenticated` role). PostgreSQL RLS enforces row-level ownership and least-privilege table/column `GRANT`s restrict writable columns.
+#### Path B: Separately Initialized Server-Only Privileged Client (No RLS)
+- **Initialization:** Uses `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (`sb_secret_...`, Supabase's preferred modern replacement for the legacy `service_role` JWT, natively supported by `supabase-py`).
+- **Strict isolation:** **Never attach or forward a student's JWT** to the privileged client. **Never** expose `SUPABASE_SECRET_KEY` to `apps/web/`, client bundles, logs, or API responses.
+- **Used strictly for:**
+  1. Creating `discovery_sessions`.
+  2. Inserting adaptive `discovery_questions`.
+  3. Transitioning `discovery_sessions.status` (`in_progress -> completed` or `abandoned`).
+  4. Generating and persisting `recommendation_runs` and `recommendation_items`.
+  5. Administrative catalog mutations (`courses`, `specializations`, `careers`, `course_careers`).
+- **Critical Security Guarantees:**
+  - **Path B does not rely on RLS** (`sb_secret_...` maps to PostgreSQL `service_role` with `BYPASSRLS`).
+  - Before every student-triggered Path B write, FastAPI verifies the caller's Supabase JWT (`sub` claim) and explicitly checks ownership, `status = 'in_progress'` (for question inserts) or `status = 'completed'` (for recommendations), `education_level` consistency, and valid catalog/specialization links.
+  - Database **constraints, composite FKs, and `BEFORE INSERT`/`BEFORE UPDATE` triggers** remain active even under `service_role`.
 
-#### Path B: Trusted Backend Operations (Server-Only `service_role` Client in FastAPI)
-Used strictly for five backend-controlled workflows where `authenticated` and `anon` have **no write privileges**:
-1. Creating `discovery_sessions`.
-2. Inserting adaptive `discovery_questions`.
-3. Transitioning `discovery_sessions.status` (`in_progress -> completed` or `abandoned`).
-4. Generating and persisting `recommendation_runs` and `recommendation_items`.
-5. Administrative catalog mutations (`courses`, `specializations`, `careers`, `course_careers`).
-
-**Architectural Choice & Rationale:**
-CareerLens uses a **server-only `service_role` database client inside FastAPI** rather than exposing `SECURITY DEFINER` RPC functions to `authenticated` callers. This keeps AI orchestration, session-completion validation, and recommendation persistence in one testable Python service layer (`apps/api/`) without expanding the public PostgREST RPC attack surface.
-
-**Critical Security Guarantees for Path B:**
-- **RLS is bypassed by `service_role`:** We **never** rely on RLS to protect Path B queries.
-- **Mandatory FastAPI pre-checks:** Before every student-triggered Path B write, FastAPI verifies the caller's Supabase JWT and explicitly checks ownership (`session.student_id == verified_sub`), lifecycle state (`session.status == 'completed'` for recommendations), `education_level` consistency, and valid catalog/specialization pairings.
-- **Database-level backstops remain active:** Even under `service_role`, PostgreSQL **constraints, composite foreign keys, and `BEFORE INSERT`/`BEFORE UPDATE` triggers** still execute—enforcing `(session_id, student_id)` ownership, `(specialization_id, course_id)` consistency, `question_order <= max_questions`, terminal session immutability, and recommendation immutability (`recommendation_runs` / `recommendation_items` cannot be updated once inserted).
-- **Strict credential isolation:** `SUPABASE_SERVICE_ROLE_KEY` exists only in `apps/api/` server environment variables and is never exposed to `apps/web/`, client bundles, logs, or API responses.
+#### Environment Variable Convention
+- **Frontend (`apps/web/`):** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (public only; no secret key).
+- **Backend (`apps/api/`):** `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (Path A), `SUPABASE_SECRET_KEY` (Path B, server-only; never committed to Git).
 
 ### 6.3 Sensitive Student Data & Minimization
 
