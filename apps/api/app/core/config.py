@@ -21,6 +21,7 @@ class Settings(BaseSettings):
         env_file=ENV_FILE,
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     app_name: str = Field(default="CareerLens API")
@@ -47,6 +48,8 @@ class Settings(BaseSettings):
             parsed = urlparse(stripped)
             if parsed.scheme not in ALLOWED_HTTP_SCHEMES or not parsed.hostname:
                 raise ValueError("SUPABASE_URL must be a valid http(s) URL with a hostname.")
+            if parsed.username is not None or parsed.password is not None:
+                raise ValueError("SUPABASE_URL must not contain embedded credentials.")
             if parsed.scheme == "http" and not _is_local_host(parsed.hostname):
                 raise ValueError(
                     "SUPABASE_URL must use https for non-local hosts "

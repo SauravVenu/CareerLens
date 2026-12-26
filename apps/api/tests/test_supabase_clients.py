@@ -118,12 +118,21 @@ def test_supabase_url_rejects_insecure_or_invalid_urls(invalid_url: str) -> None
         Settings(supabase_url=invalid_url)
 
 
-def test_supabase_url_validation_does_not_leak_credentials() -> None:
-    secret_marker = "url_secret_do_not_leak_777"
+@pytest.mark.parametrize(
+    "url_with_creds",
+    [
+        "https://admin_user:secret_pass_123@placeholder.supabase.co",
+        "http://admin_user:secret_pass_123@localhost:54321",
+        "http://admin_user:secret_pass_123@placeholder.supabase.co",
+    ],
+)
+def test_supabase_url_rejects_embedded_credentials_without_leaking(url_with_creds: str) -> None:
     with pytest.raises(ValidationError) as exc_info:
-        Settings(supabase_url=f"http://user:{secret_marker}@placeholder.supabase.co")
+        Settings(supabase_url=url_with_creds)
 
-    assert secret_marker not in str(exc_info.value)
+    error_text = str(exc_info.value)
+    assert "admin_user" not in error_text
+    assert "secret_pass_123" not in error_text
 
 
 def test_credentials_never_appear_in_repr_errors_or_logs(
