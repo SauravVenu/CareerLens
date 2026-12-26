@@ -394,22 +394,40 @@ RLS is **enabled on every table** in the `public` schema (default deny-all). Bec
 | `subject_marks` | Parent `academic_records.student_id = auth.uid()` | Parent `academic_records.student_id = auth.uid()` | Parent `academic_records.student_id = auth.uid()` (both) | Parent `academic_records.student_id = auth.uid()` |
 | `discovery_sessions` | `student_id = auth.uid()` | **Denied to `authenticated`** (trusted backend only) | **Denied to `authenticated`** (trusted backend transitions `in_progress -> completed/abandoned`; trigger locks terminal states & immutable fields) | **Denied** (preserves discovery history) |
 | `discovery_questions` | Parent `discovery_sessions.student_id = auth.uid()` | **Denied to `authenticated`** (trusted backend creates adaptive questions) | Parent `student_id = auth.uid() AND status = 'in_progress'` (both); **column-restricted** to `answer_text`, `selected_options`, `answered_at` only | **Denied** (preserves session integrity) |
-| `recommendation_runs` | `student_id = auth.uid()` | `student_id = auth.uid()` AND `EXISTS` parent `discovery_sessions` where `student_id = auth.uid()`, `status = 'completed'`, and `education_level = recommendation_runs.education_level` | **Denied** (no policy + `REVOKE UPDATE` + immutability trigger) | **Denied** (no policy + `REVOKE DELETE`; cascades only on `auth.users` deletion) |
-| `recommendation_items` | Parent `recommendation_runs.student_id = auth.uid()` | Parent `recommendation_runs.student_id = auth.uid()` | **Denied** (no policy + `REVOKE UPDATE` + immutability trigger) | **Denied** (no policy + `REVOKE DELETE`; cascades only on `auth.users` deletion) |
+| `recommendation_runs` | `student_id = auth.uid()` | **Denied to `authenticated`/`anon`** (`REVOKE INSERT`; trusted backend `service_role` only after verifying JWT, session ownership, `status = 'completed'`, and `education_level` match) | **Denied** (no policy + `REVOKE UPDATE` + `BEFORE UPDATE` immutability trigger) | **Denied** (no policy + `REVOKE DELETE`; cascades only on `auth.users` deletion) |
+| `recommendation_items` | Parent `recommendation_runs.student_id = auth.uid()` | **Denied to `authenticated`/`anon`** (`REVOKE INSERT`; trusted backend `service_role` only within the same run after validating catalog & course/specialization links) | **Denied** (no policy + `REVOKE UPDATE` + `BEFORE UPDATE` immutability trigger) | **Denied** (no policy + `REVOKE DELETE`; cascades only on `auth.users` deletion) |
 | `saved_courses` | `student_id = auth.uid()` | `student_id = auth.uid()` | `student_id = auth.uid()` / `student_id = auth.uid()` | `student_id = auth.uid()` |
 | `saved_careers` | `student_id = auth.uid()` | `student_id = auth.uid()` | `student_id = auth.uid()` / `student_id = auth.uid()` | `student_id = auth.uid()` |
 | `courses`, `specializations`, `careers` | `is_active = true` | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) |
 | `course_careers` | Active parent `course` and `career` | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) | **Denied** (admin/migrations only) |
 
-### 6.2 How FastAPI Authentication, Privileged Operations, and Supabase RLS Work Together
+### 6.2 Two Distinct Database Access Paths
 
-1. **Authentication:** The Next.js frontend (`apps/web/`) authenticates users via Supabase Auth and receives a signed JWT access token. It only holds the public Supabase anon key—**never** `service_role` credentials.
-2. **API Request & Verification:** For protected requests, the frontend sends `Authorization: Bearer <supabase_access_token>` to FastAPI (`apps/api/`). FastAPI validates the JWT signature, issuer, audience, and expiration, and derives `student_id` exclusively from the verified `sub` claim.
-3. **User-Scoped Operations (JWT Context + RLS):**
-   - For standard student CRUD (`student_profiles`, `student_attributes`, `academic_records`, `subject_marks`, `saved_courses`, `saved_careers`, answer edits on `discovery_questions`, and reading/inserting `recommendation_runs` + `recommendation_items`), FastAPI executes queries under the authenticated user's JWT context so Supabase RLS independently enforces ownership, `status = 'completed'`, and `education_level` matching at the database layer.
-4. **Trusted Backend-Only Operations (No Frontend Exposure):**
-   - Creating `discovery_sessions`, inserting adaptive `discovery_questions`, transitioning `discovery_sessions.status` (`in_progress -> completed/abandoned`), and administrative catalog writes are executed exclusively inside FastAPI using server-side credentials (or `SECURITY DEFINER` PostgreSQL functions with explicit `auth.uid()` checks), after FastAPI verifies the caller's JWT and business rules.
-   - Even for privileged backend connections, database constraints and `BEFORE UPDATE` immutability triggers remain active on `discovery_sessions`, `discovery_questions`, `recommendation_runs`, and `recommendation_items`.
+CareerLens separates database access into two explicit paths so that students cannot bypass backend workflows (e.g., forging recommendations or altering discovery session state) while keeping normal student CRUD protected by RLS.
+
+#### Path A: Normal Student Operations (User JWT Context + RLS)
+Used for: `student_profiles`, `student_attributes`, `academic_records`, `subject_marks`, `saved_courses`, `saved_careers`, reading `discovery_sessions` / `discovery_questions` / `recommendation_runs` / `recommendation_items`, reading active catalog tables, and editing student answers (`answer_text`, `selected_options`, `answered_at`) on `discovery_questions` while `status = 'in_progress'`.
+
+1. The Next.js frontend (`apps/web/`) authenticates via Supabase Auth and sends `Authorization: Bearer <supabase_access_token>` to FastAPI (`apps/api/`). `apps/web/` holds only the public anon key—**never** `service_role` credentials.
+2. FastAPI validates the JWT signature, issuer, audience, and expiration, and derives `student_id` exclusively from the verified `sub` claim.
+3. FastAPI executes these queries under the authenticated user's JWT context (`authenticated` role). PostgreSQL RLS enforces row-level ownership and least-privilege table/column `GRANT`s restrict writable columns.
+
+#### Path B: Trusted Backend Operations (Server-Only `service_role` Client in FastAPI)
+Used strictly for five backend-controlled workflows where `authenticated` and `anon` have **no write privileges**:
+1. Creating `discovery_sessions`.
+2. Inserting adaptive `discovery_questions`.
+3. Transitioning `discovery_sessions.status` (`in_progress -> completed` or `abandoned`).
+4. Generating and persisting `recommendation_runs` and `recommendation_items`.
+5. Administrative catalog mutations (`courses`, `specializations`, `careers`, `course_careers`).
+
+**Architectural Choice & Rationale:**
+CareerLens uses a **server-only `service_role` database client inside FastAPI** rather than exposing `SECURITY DEFINER` RPC functions to `authenticated` callers. This keeps AI orchestration, session-completion validation, and recommendation persistence in one testable Python service layer (`apps/api/`) without expanding the public PostgREST RPC attack surface.
+
+**Critical Security Guarantees for Path B:**
+- **RLS is bypassed by `service_role`:** We **never** rely on RLS to protect Path B queries.
+- **Mandatory FastAPI pre-checks:** Before every student-triggered Path B write, FastAPI verifies the caller's Supabase JWT and explicitly checks ownership (`session.student_id == verified_sub`), lifecycle state (`session.status == 'completed'` for recommendations), `education_level` consistency, and valid catalog/specialization pairings.
+- **Database-level backstops remain active:** Even under `service_role`, PostgreSQL **constraints, composite foreign keys, and `BEFORE INSERT`/`BEFORE UPDATE` triggers** still execute—enforcing `(session_id, student_id)` ownership, `(specialization_id, course_id)` consistency, `question_order <= max_questions`, terminal session immutability, and recommendation immutability (`recommendation_runs` / `recommendation_items` cannot be updated once inserted).
+- **Strict credential isolation:** `SUPABASE_SERVICE_ROLE_KEY` exists only in `apps/api/` server environment variables and is never exposed to `apps/web/`, client bundles, logs, or API responses.
 
 ### 6.3 Sensitive Student Data & Minimization
 
@@ -446,6 +464,6 @@ RLS is **enabled on every table** in the `public` schema (default deny-all). Bec
 4. **Immutable recommendation history + snapshots:** `title_snapshot` and `summary_snapshot` preserve historical accuracy even if catalog titles/summaries are refined later.
 
 ### Remaining Design Limitations (To Enforce in Migrations or Application Layer)
-1. **Cross-table `education_level` alignment for academics & catalog items:** Composite FKs enforce ownership and `recommendation_runs` RLS enforces `education_level` matching against `discovery_sessions`, but validating that `discovery_sessions.education_level` matches a linked `academic_records.education_level`, or that `recommendation_items.course_id` matches `recommendation_runs.education_level`, is left to FastAPI service validation (or optional triggers) to avoid overly rigid multi-column FKs.
-2. **Minimum answered questions before completion:** The database enforces `question_order BETWEEN 1 AND 10` and `question_order <= max_questions`; enforcing product-specific minimum answered-question thresholds (e.g., at least 5 answered questions before marking `completed`) will be implemented in FastAPI and optionally in the `discovery_sessions` completion trigger.
+1. **Cross-table `education_level` alignment & completed-session check:** Composite FKs enforce ownership at the database layer, while `recommendation_runs.education_level == discovery_sessions.education_level` and `discovery_sessions.status == 'completed'` should be enforced both in FastAPI (Path B) and via a `BEFORE INSERT` trigger on `recommendation_runs` so even `service_role` writes cannot violate them.
+2. **Minimum answered questions before completion:** The database enforces `question_order BETWEEN 1 AND 10` and `question_order <= max_questions`; product-specific minimum answered-question thresholds (e.g., at least 5 answered questions before marking `completed`) will be enforced in FastAPI and optionally in the `discovery_sessions` completion trigger.
 3. **Catalog retirement vs. historical visibility:** Because `courses` RLS filters `is_active = true` for general browsing, historical `recommendation_items` rely on `title_snapshot` and `summary_snapshot` so retired catalog items remain readable in past recommendations without exposing retired entries in active catalog searches.
