@@ -5,20 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import GoogleAuthButton from "./GoogleAuthButton";
 
-type EducationLevel = "10th" | "12th";
-type FieldName =
-  | "fullName"
-  | "email"
-  | "password"
-  | "confirmPassword"
-  | "educationLevel";
+type FieldName = "fullName" | "email" | "password" | "confirmPassword";
 
 interface FormValues {
   fullName: string;
   email: string;
   password: string;
   confirmPassword: string;
-  educationLevel: "" | EducationLevel;
 }
 
 type FieldErrors = Partial<Record<FieldName, string>>;
@@ -28,7 +21,6 @@ const FIELD_ORDER: FieldName[] = [
   "email",
   "password",
   "confirmPassword",
-  "educationLevel",
 ];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -63,11 +55,6 @@ function validateField(field: FieldName, values: FormValues): string | undefined
         return "Passwords do not match. Enter the same password again.";
       }
       return undefined;
-    case "educationLevel":
-      if (values.educationLevel !== "10th" && values.educationLevel !== "12th") {
-        return "Please select your current education level.";
-      }
-      return undefined;
   }
 }
 
@@ -78,7 +65,6 @@ export default function SignupForm() {
     email: "",
     password: "",
     confirmPassword: "",
-    educationLevel: "",
   });
   const [errors, setErrors] = useState<FieldErrors>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -90,14 +76,12 @@ export default function SignupForm() {
   const emailRef = useRef<HTMLInputElement | null>(null);
   const passwordRef = useRef<HTMLInputElement | null>(null);
   const confirmPasswordRef = useRef<HTMLInputElement | null>(null);
-  const grade10Ref = useRef<HTMLInputElement | null>(null);
 
   const fieldRefs: Record<FieldName, React.RefObject<HTMLInputElement | null>> = {
     fullName: fullNameRef,
     email: emailRef,
     password: passwordRef,
     confirmPassword: confirmPasswordRef,
-    educationLevel: grade10Ref,
   };
 
   function handleTextChange(
@@ -128,19 +112,6 @@ export default function SignupForm() {
         });
       }
     };
-  }
-
-  function handleEducationChange(level: EducationLevel) {
-    setValues((prev) => ({ ...prev, educationLevel: level }));
-    if (googleNotice) setGoogleNotice("");
-
-    if (errors.educationLevel) {
-      setErrors((prev) => {
-        const next = { ...prev };
-        delete next.educationLevel;
-        return next;
-      });
-    }
   }
 
   function handleBlur(
@@ -315,7 +286,7 @@ export default function SignupForm() {
               placeholder="Re-enter your password"
               autoComplete="new-password"
               minLength={8}
-              enterKeyHint="next"
+              enterKeyHint="done"
               required
               value={values.confirmPassword}
               onChange={handleTextChange("confirmPassword")}
@@ -343,60 +314,6 @@ export default function SignupForm() {
             </p>
           )}
         </div>
-
-        <fieldset
-          className="auth-fieldset"
-          aria-describedby={errors.educationLevel ? "signup-education-error" : undefined}
-        >
-          <legend className="auth-legend">Education level</legend>
-          <div className="auth-radio-grid">
-            <label
-              className={`auth-radio-card${
-                values.educationLevel === "10th" ? " selected" : ""
-              }${errors.educationLevel ? " invalid" : ""}`}
-            >
-              <input
-                ref={grade10Ref}
-                type="radio"
-                className="visually-hidden"
-                name="educationLevel"
-                value="10th"
-                checked={values.educationLevel === "10th"}
-                onChange={() => handleEducationChange("10th")}
-              />
-              <span className="auth-radio-dot" aria-hidden="true" />
-              <span className="auth-radio-copy">
-                <span className="auth-radio-title">Class 10th</span>
-                <span className="auth-radio-sub">Choosing streams</span>
-              </span>
-            </label>
-
-            <label
-              className={`auth-radio-card${
-                values.educationLevel === "12th" ? " selected" : ""
-              }${errors.educationLevel ? " invalid" : ""}`}
-            >
-              <input
-                type="radio"
-                className="visually-hidden"
-                name="educationLevel"
-                value="12th"
-                checked={values.educationLevel === "12th"}
-                onChange={() => handleEducationChange("12th")}
-              />
-              <span className="auth-radio-dot" aria-hidden="true" />
-              <span className="auth-radio-copy">
-                <span className="auth-radio-title">Class 12th</span>
-                <span className="auth-radio-sub">Planning next steps</span>
-              </span>
-            </label>
-          </div>
-          {errors.educationLevel && (
-            <p id="signup-education-error" className="auth-field-error">
-              {errors.educationLevel}
-            </p>
-          )}
-        </fieldset>
 
         {hasSubmitted && hasErrors && (
           <p className="auth-feedback auth-error" role="alert">
