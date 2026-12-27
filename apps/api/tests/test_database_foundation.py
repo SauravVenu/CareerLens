@@ -6,8 +6,9 @@ from alembic.script import ScriptDirectory
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from app.core.config import API_DIR, Settings
+from app.core.config import API_DIR, Settings, get_settings
 from app.db import Base, create_db_engine, get_engine, get_session_factory
+from app.db import session as db_session
 from app.db.models import Base as ModelsBase
 
 
@@ -28,8 +29,18 @@ def test_database_url_optional_and_blank_normalized_to_none() -> None:
     assert settings_blank.sqlalchemy_database_url is None
 
 
-def test_missing_database_url_returns_none_engine_without_breaking_startup() -> None:
-    assert get_engine() is None
+def test_missing_database_url_returns_none_engine_without_breaking_startup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    empty_settings = Settings(database_url=None)
+    monkeypatch.setattr(db_session, "get_settings", lambda: empty_settings)
+    get_settings.cache_clear()
+    get_engine.cache_clear()
+    try:
+        assert get_engine() is None
+    finally:
+        get_engine.cache_clear()
+        get_settings.cache_clear()
 
 
 def test_placeholder_database_url_validates_and_normalizes_scheme() -> None:
@@ -70,4 +81,4 @@ def test_alembic_config_and_metadata_load_without_database_connection() -> None:
 
     script_dir = ScriptDirectory.from_config(alembic_cfg)
     assert Path(script_dir.versions).is_dir()
-    assert script_dir.get_heads() == []
+    assert script_dir.get_heads() == ["0002_security_rls_grants"]
