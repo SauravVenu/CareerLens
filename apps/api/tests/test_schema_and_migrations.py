@@ -207,9 +207,12 @@ def test_alembic_migration_chain_and_offline_sql_generation(
     assert "VOLATILE" in sql_output
     assert "SET search_path = ''" in sql_output
 
-    # 0003 academic_records rules present in upgrade SQL
+    # 0003 academic_records rules & atomic aggregate trigger present in upgrade SQL
     assert "ADD COLUMN completion_status" in sql_output
     assert "uq_academic_records_student_level" in sql_output
+    assert "FUNCTION public.recalculate_academic_record_percentage()" in sql_output
+    assert "trg_subject_marks_recalculate_aggregate" in sql_output
+    assert "FOR NO KEY UPDATE" in sql_output
 
     # Verify downgrade offline SQL also renders cleanly
     get_settings.cache_clear()
@@ -219,6 +222,10 @@ def test_alembic_migration_chain_and_offline_sql_generation(
         get_settings.cache_clear()
 
     downgrade_sql = capsys.readouterr().out
+    assert "DROP TRIGGER IF EXISTS trg_subject_marks_recalculate_aggregate" in downgrade_sql
+    assert (
+        "DROP FUNCTION IF EXISTS public.recalculate_academic_record_percentage();" in downgrade_sql
+    )
     assert "DROP COLUMN completion_status" in downgrade_sql
     assert "DROP TABLE student_profiles;" in downgrade_sql
     assert "DROP FUNCTION IF EXISTS public.protect_discovery_session_lifecycle();" in downgrade_sql

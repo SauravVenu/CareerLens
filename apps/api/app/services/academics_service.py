@@ -121,22 +121,6 @@ def _require_owned_record(db: Client, student_id: UUID, record_id: UUID) -> dict
     return dict(response.data[0])
 
 
-def _recalculate_and_persist_aggregate(db: Client, student_id: UUID, record_id: UUID) -> None:
-    subjects = _fetch_subjects_for_record(db, record_id)
-    new_pct = compute_overall_percentage(subjects)
-    pct_value = str(new_pct) if new_pct is not None else None
-    try:
-        (
-            db.table("academic_records")
-            .update({"overall_percentage": pct_value})
-            .eq("id", str(record_id))
-            .eq("student_id", str(student_id))
-            .execute()
-        )
-    except APIError as exc:
-        raise _translate_error(exc) from exc
-
-
 def _build_record_response(
     record_row: dict[str, Any],
     subject_rows: list[dict[str, Any]],
@@ -298,7 +282,6 @@ def create_subject_mark(
             message="Failed to create subject mark.",
         )
 
-    _recalculate_and_persist_aggregate(db, student_id, record_id)
     return SubjectMarkResponse.model_validate(response.data[0])
 
 
@@ -374,7 +357,6 @@ def update_subject_mark(
             message="Subject mark not found.",
         )
 
-    _recalculate_and_persist_aggregate(db, student_id, record_id)
     return SubjectMarkResponse.model_validate(response.data[0])
 
 
@@ -384,7 +366,7 @@ def delete_subject_mark(
     record_id: UUID,
     subject_id: UUID,
 ) -> None:
-    """Delete a subject mark from an owned academic record and recalculate aggregate percentage."""
+    """Delete a subject mark from an owned academic record."""
     _require_owned_record(db, student_id, record_id)
     try:
         response = (
@@ -403,5 +385,3 @@ def delete_subject_mark(
             code="SUBJECT_NOT_FOUND",
             message="Subject mark not found.",
         )
-
-    _recalculate_and_persist_aggregate(db, student_id, record_id)

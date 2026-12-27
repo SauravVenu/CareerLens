@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from threading import Lock
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -24,9 +26,19 @@ class _FakeResponse:
 
 class _FakeAcademicsStore:
     def __init__(self) -> None:
+        self.lock = Lock()
         self.profiles: set[str] = set()
         self.records: dict[str, dict[str, Any]] = {}
         self.subjects: dict[str, dict[str, Any]] = {}
+
+    def trigger_recalculate(self, record_id: str) -> None:
+        """Mirror PostgreSQL trg_subject_marks_recalculate_aggregate on subject_marks."""
+        rec = self.records.get(record_id)
+        if rec is None:
+            return
+        rows = [s for s in self.subjects.values() if s["academic_record_id"] == record_id]
+        pct = compute_overall_percentage(rows)
+        rec["overall_percentage"] = str(pct) if pct is not None else None
 
 
 class _FakeQueryBuilder:
@@ -76,6 +88,10 @@ class _FakeQueryBuilder:
         return rec is not None and rec["student_id"] == self._owner_id
 
     def execute(self) -> _FakeResponse:
+        with self._store.lock:
+            return self._execute_locked()
+
+    def _execute_locked(self) -> _FakeResponse:
         now = datetime.now(UTC).isoformat()
 
         if self._table == "academic_records":
@@ -179,6 +195,7 @@ class _FakeQueryBuilder:
                     "updated_at": now,
                 }
                 self._store.subjects[sub_id] = row
+                self._store.trigger_recalculate(rec_id)
                 return _FakeResponse([dict(row)])
 
             if self._op == "update":
@@ -191,16 +208,20 @@ class _FakeQueryBuilder:
                 if not matched:
                     return _FakeResponse([])
                 target = matched[0]
+                old_rec_id = target["academic_record_id"]
+                new_rec_id = self._payload.get("academic_record_id", old_rec_id)
                 new_name = self._payload.get("subject_name", target["subject_name"])
                 for existing in self._store.subjects.values():
                     if (
                         existing["id"] != target["id"]
-                        and existing["academic_record_id"] == target["academic_record_id"]
+                        and existing["academic_record_id"] == new_rec_id
                         and existing["subject_name"].lower() == new_name.lower()
                     ):
                         raise APIError({"code": "23505", "message": "duplicate subject"})
                 target.update(self._payload)
                 target["updated_at"] = now
+                for affected in sorted({old_rec_id, new_rec_id}):
+                    self._store.trigger_recalculate(affected)
                 return _FakeResponse([dict(target)])
 
             if self._op == "delete":
@@ -212,6 +233,8 @@ class _FakeQueryBuilder:
                 if not matched:
                     return _FakeResponse([])
                 deleted = [dict(self._store.subjects.pop(s["id"])) for s in matched]
+                for row in deleted:
+                    self._store.trigger_recalculate(row["academic_record_id"])
                 return _FakeResponse(deleted)
 
         raise AssertionError(f"Unexpected table/op: {self._table}/{self._op}")
@@ -485,3 +508,36 @@ def test_cross_student_access_prevented_for_academics_and_subjects() -> None:
         status_code=404,
         code="ACADEMIC_RECORD_NOT_FOUND",
     )
+
+
+def test_concurrent_subject_writes_keep_stored_aggregate_consistent() -> None:
+    store = _FakeAcademicsStore()
+    student_id = uuid4()
+    store.profiles.add(str(student_id))
+    client = _make_client(store, student_id)
+
+    rid = client.post(
+        "/api/v1/academics",
+        json={"education_level": "12th", "completion_status": "pursuing"},
+    ).json()["id"]
+
+    subjects = [
+        ("Mathematics", "90", "100"),
+        ("Physics", "80", "100"),
+        ("Chemistry", "70", "100"),
+        ("English", "80", "100"),
+    ]
+
+    def _add(item: tuple[str, str, str]) -> int:
+        name, obtained, max_m = item
+        return client.post(
+            f"/api/v1/academics/{rid}/subjects",
+            json={"subject_name": name, "marks_obtained": obtained, "max_marks": max_m},
+        ).status_code
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        statuses = list(pool.map(_add, subjects))
+
+    assert statuses == [201, 201, 201, 201]
+    assert store.records[rid]["overall_percentage"] == "80.00"
+    assert client.get(f"/api/v1/academics/{rid}").json()["overall_percentage"] == "80.00"
