@@ -162,11 +162,13 @@ def test_alembic_migration_chain_and_offline_sql_generation(
     script_dir = ScriptDirectory.from_config(alembic_cfg)
     revisions = list(script_dir.walk_revisions())
     assert [rev.revision for rev in revisions] == [
+        "0003_academic_record_rules",
         "0002_security_rls_grants",
         "0001_initial_schema",
     ]
-    assert revisions[0].down_revision == "0001_initial_schema"
-    assert revisions[1].down_revision is None
+    assert revisions[0].down_revision == "0002_security_rls_grants"
+    assert revisions[1].down_revision == "0001_initial_schema"
+    assert revisions[2].down_revision is None
 
     # Generate complete offline SQL for upgrade head without connecting to PostgreSQL
     monkeypatch.setenv(
@@ -205,6 +207,10 @@ def test_alembic_migration_chain_and_offline_sql_generation(
     assert "VOLATILE" in sql_output
     assert "SET search_path = ''" in sql_output
 
+    # 0003 academic_records rules present in upgrade SQL
+    assert "ADD COLUMN completion_status" in sql_output
+    assert "uq_academic_records_student_level" in sql_output
+
     # Verify downgrade offline SQL also renders cleanly
     get_settings.cache_clear()
     try:
@@ -213,6 +219,7 @@ def test_alembic_migration_chain_and_offline_sql_generation(
         get_settings.cache_clear()
 
     downgrade_sql = capsys.readouterr().out
+    assert "DROP COLUMN completion_status" in downgrade_sql
     assert "DROP TABLE student_profiles;" in downgrade_sql
     assert "DROP FUNCTION IF EXISTS public.protect_discovery_session_lifecycle();" in downgrade_sql
 
@@ -224,3 +231,4 @@ def test_alembic_env_has_windows_selector_event_loop_handling() -> None:
     assert "include_object" in env_py
     assert Path(API_DIR / "alembic" / "versions" / "0001_initial_schema.py").is_file()
     assert Path(API_DIR / "alembic" / "versions" / "0002_security_rls_grants.py").is_file()
+    assert Path(API_DIR / "alembic" / "versions" / "0003_academic_record_rules.py").is_file()
