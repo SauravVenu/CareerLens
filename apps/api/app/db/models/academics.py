@@ -35,6 +35,10 @@ class AcademicRecord(Base):
     __table_args__ = (
         CheckConstraint("education_level IN ('10th', '12th')", name="education_level_valid"),
         CheckConstraint(
+            "completion_status IN ('pursuing', 'completed')",
+            name="completion_status_valid",
+        ),
+        CheckConstraint(
             "academic_year IS NULL OR academic_year BETWEEN 2000 AND 2100",
             name="academic_year_range",
         ),
@@ -43,6 +47,7 @@ class AcademicRecord(Base):
             name="overall_percentage_range",
         ),
         UniqueConstraint("id", "student_id", name="uq_academic_records_id_student_id"),
+        UniqueConstraint("student_id", "education_level", name="uq_academic_records_student_level"),
         Index("ix_academic_records_student_id_level", "student_id", "education_level"),
     )
 
@@ -55,6 +60,9 @@ class AcademicRecord(Base):
         nullable=False,
     )
     education_level: Mapped[str] = mapped_column(Text, nullable=False)
+    completion_status: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'completed'")
+    )
     stream: Mapped[str | None] = mapped_column(Text, nullable=True)
     board_or_curriculum: Mapped[str | None] = mapped_column(Text, nullable=True)
     academic_year: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
