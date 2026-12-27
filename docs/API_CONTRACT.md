@@ -2,7 +2,7 @@
 
 This document defines the communication conventions between the CareerLens frontend (Next.js) and backend (FastAPI).
 
-> **Status:** Foundation conventions only. Concrete endpoint paths and payload schemas will be added here as each feature is designed and implemented. Do not assume or rely on undocumented endpoints.
+> **Status:** Phase 2 Auth, Profile, Attributes, and Academic Records endpoints are finalized below. Discovery, Recommendation, and Catalog endpoints will be added in later phases. Do not assume or rely on undocumented endpoints.
 
 ## 1. Base URL & Versioning
 
@@ -86,7 +86,42 @@ All non-`2xx` API errors should return a consistent JSON structure so the fronte
 - FastAPI CORS middleware must explicitly allow only configured frontend origins (never wildcard `*` with credentials in production).
 - Sensitive credentials (Supabase service role key, AI provider API keys) remain strictly on the backend.
 
-## 7. Contract Change Process
+## 7. Finalized Phase 2 Endpoints (`/api/v1`)
+
+All endpoints below require `Authorization: Bearer <supabase_access_token>` and enforce student ownership via verified JWT `sub` + Path A RLS. Client-supplied `id`, `student_id`, `created_at`, `updated_at`, or `overall_percentage` fields are rejected with `422 VALIDATION_ERROR`.
+
+### 7.1 Identity, Profile & Attributes
+
+| Method & Path | Request Body | Success | Key Errors |
+| --- | --- | --- | --- |
+| `GET /api/v1/auth/me` | — | `200` `{ user_id, email, profile_exists }` | `401` |
+| `GET /api/v1/profile` | — | `200` `StudentProfileResponse` | `401`, `404 PROFILE_NOT_FOUND` |
+| `POST /api/v1/profile` | `{ full_name, current_education_level, board_or_curriculum?, self_description? }` | `201` `StudentProfileResponse` | `401`, `409 PROFILE_ALREADY_EXISTS`, `422` |
+| `PATCH /api/v1/profile` | Non-empty partial subset of `{ full_name, current_education_level, board_or_curriculum, self_description }` | `200` `StudentProfileResponse` | `401`, `404 PROFILE_NOT_FOUND`, `422` |
+| `GET /api/v1/profile/attributes` | Optional `?attribute_type=strength\|weakness\|interest\|skill` | `200` `{ items: StudentAttributeResponse[], total }` | `401`, `422` |
+| `POST /api/v1/profile/attributes` | `{ attribute_type, label, notes? }` | `201` `StudentAttributeResponse` | `401`, `404 PROFILE_NOT_FOUND`, `409 ATTRIBUTE_ALREADY_EXISTS`, `422` |
+| `PATCH /api/v1/profile/attributes/{attribute_id}` | Non-empty partial subset of `{ attribute_type, label, notes }` | `200` `StudentAttributeResponse` | `401`, `404 ATTRIBUTE_NOT_FOUND`, `409`, `422` |
+| `DELETE /api/v1/profile/attributes/{attribute_id}` | — | `204 No Content` | `401`, `404 ATTRIBUTE_NOT_FOUND` |
+
+### 7.2 Academic Records & Subject Marks
+
+Each student may have at most one `10th` record and one `12th` record, each with an independent `completion_status` (`"pursuing"` or `"completed"`). `overall_percentage` is computed exclusively on the backend as `ROUND((SUM(marks_obtained) / SUM(max_marks)) * 100, 2)` using `Decimal` arithmetic (`null` when no subjects exist) and recalculated automatically on every subject create, update, or delete.
+
+| Method & Path | Request Body | Success | Key Errors |
+| --- | --- | --- | --- |
+| `GET /api/v1/academics` | — | `200` `{ items: AcademicRecordResponse[], total }` | `401` |
+| `POST /api/v1/academics` | `{ education_level, completion_status?, stream?, board_or_curriculum?, academic_year? }` | `201` `AcademicRecordResponse` | `401`, `404 PROFILE_NOT_FOUND`, `409 ACADEMIC_RECORD_ALREADY_EXISTS`, `422` |
+| `GET /api/v1/academics/{record_id}` | — | `200` `AcademicRecordResponse` | `401`, `404 ACADEMIC_RECORD_NOT_FOUND` |
+| `PATCH /api/v1/academics/{record_id}` | Non-empty partial subset of `{ completion_status, stream, board_or_curriculum, academic_year }` | `200` `AcademicRecordResponse` | `401`, `404 ACADEMIC_RECORD_NOT_FOUND`, `422` |
+| `DELETE /api/v1/academics/{record_id}` | — | `204 No Content` | `401`, `404 ACADEMIC_RECORD_NOT_FOUND` |
+| `POST /api/v1/academics/{record_id}/subjects` | `{ subject_name, marks_obtained, max_marks }` | `201` `SubjectMarkResponse` | `401`, `404 ACADEMIC_RECORD_NOT_FOUND`, `409 SUBJECT_ALREADY_EXISTS`, `422` |
+| `PATCH /api/v1/academics/{record_id}/subjects/{subject_id}` | Non-empty partial subset of `{ subject_name, marks_obtained, max_marks }` | `200` `SubjectMarkResponse` | `401`, `404 ACADEMIC_RECORD_NOT_FOUND \| SUBJECT_NOT_FOUND`, `409 SUBJECT_ALREADY_EXISTS`, `422` |
+| `DELETE /api/v1/academics/{record_id}/subjects/{subject_id}` | — | `204 No Content` | `401`, `404 ACADEMIC_RECORD_NOT_FOUND \| SUBJECT_NOT_FOUND` |
+
+- `AcademicRecordResponse`: `{ id, student_id, education_level, completion_status, stream, board_or_curriculum, academic_year, overall_percentage, subjects: SubjectMarkResponse[], created_at, updated_at }`
+- `SubjectMarkResponse`: `{ id, academic_record_id, subject_name, marks_obtained, max_marks, created_at, updated_at }`
+
+## 8. Contract Change Process
 
 1. Before adding or changing an endpoint, update this document in a pull request.
 2. Both frontend (Tarun) and backend (Sourav) review contract changes before merging.
