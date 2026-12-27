@@ -1,6 +1,6 @@
 """PostgreSQL triggers, RLS policies, default-privilege revocations, and least-privilege grants.
 
-Revision ID: 0002_security_triggers_rls_grants
+Revision ID: 0002_security_rls_grants
 Revises: 0001_initial_schema
 Create Date: 2026-12-27 15:16:00+00:00
 
@@ -13,7 +13,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0002_security_triggers_rls_grants"
+revision: str = "0002_security_rls_grants"
 down_revision: str | None = "0001_initial_schema"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

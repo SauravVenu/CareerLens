@@ -70,4 +70,4 @@ def test_alembic_config_and_metadata_load_without_database_connection() -> None:
 
     script_dir = ScriptDirectory.from_config(alembic_cfg)
     assert Path(script_dir.versions).is_dir()
-    assert script_dir.get_heads() == ["0002_security_triggers_rls_grants"]
+    assert script_dir.get_heads() == ["0002_security_rls_grants"]

@@ -162,7 +162,7 @@ def test_alembic_migration_chain_and_offline_sql_generation(
     script_dir = ScriptDirectory.from_config(alembic_cfg)
     revisions = list(script_dir.walk_revisions())
     assert [rev.revision for rev in revisions] == [
-        "0002_security_triggers_rls_grants",
+        "0002_security_rls_grants",
         "0001_initial_schema",
     ]
     assert revisions[0].down_revision == "0001_initial_schema"
@@ -223,4 +223,4 @@ def test_alembic_env_has_windows_selector_event_loop_handling() -> None:
     assert "win32" in env_py
     assert "include_object" in env_py
     assert Path(API_DIR / "alembic" / "versions" / "0001_initial_schema.py").is_file()
-    assert Path(API_DIR / "alembic" / "versions" / "0002_security_triggers_rls_grants.py").is_file()
+    assert Path(API_DIR / "alembic" / "versions" / "0002_security_rls_grants.py").is_file()
