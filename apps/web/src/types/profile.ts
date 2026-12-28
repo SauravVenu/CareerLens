@@ -1,29 +1,57 @@
-export type EducationLevel = "" | "10th" | "12th";
+import type {
+  ApiAttributeType,
+  ApiCompletionStatus,
+  ApiEducationLevel,
+  DecimalString,
+  UuidString,
+} from "./api";
+
+export type { ApiAttributeType, ApiCompletionStatus, ApiEducationLevel };
+
+export type EducationLevel = "" | ApiEducationLevel;
+
+export type CompletionStatus = ApiCompletionStatus;
 
 export type AcademicSectionKey = "c10" | "c12";
 
 export type AcademicRecordRole = "primary" | "secondary";
 
-export type AttributeType = "strength" | "weakness" | "interest" | "skill";
+export type AttributeType = ApiAttributeType;
 
 export interface SubjectRow {
   id: string;
+  /** Server-assigned UUID once persisted; omitted/null for unsaved local rows. */
+  serverId?: UuidString | null;
   subjectName: string;
   marksObtained: string;
   maxMarks: string;
 }
 
 export interface AcademicSectionData {
+  /** Server-assigned academic_records.id UUID once persisted. */
+  recordId?: UuidString | null;
+  /** Independent per-record status ("pursuing" | "completed"). */
+  completionStatus?: CompletionStatus;
+  /** Optional documented academic_records fields (not currently rendered in UI). */
+  stream?: string | null;
+  boardOrCurriculum?: string | null;
+  academicYear?: number | null;
+  /** Read-only backend-computed aggregate percentage string (never sent in requests). */
+  serverOverallPercentage?: DecimalString | null;
   rows: SubjectRow[];
 }
 
 export interface StudentAttributeEntry {
   id: string;
+  /** Server-assigned student_attributes.id UUID once persisted. */
+  serverId?: UuidString | null;
   label: string;
   notes: string;
 }
 
 export interface StudentProfileState {
+  /** Editable profile full name (initially seeded from Supabase metadata when wired). */
+  fullName?: string;
   level: EducationLevel;
   board: string;
   about: string;
@@ -46,7 +74,7 @@ export interface SectionAggregate {
 export interface AcademicSectionMeta {
   key: AcademicSectionKey;
   label: string;
-  apiKey: "class_10" | "class_12";
+  educationLevel: ApiEducationLevel;
   priority: 1 | 2;
   role: AcademicRecordRole;
   badge: "Primary" | "Supporting";
@@ -79,7 +107,7 @@ export const ACADEMIC_SECTION_META: Record<AcademicSectionKey, AcademicSectionMe
   c12: {
     key: "c12",
     label: "Class 12",
-    apiKey: "class_12",
+    educationLevel: "12th",
     priority: 1,
     role: "primary",
     badge: "Primary",
@@ -88,7 +116,7 @@ export const ACADEMIC_SECTION_META: Record<AcademicSectionKey, AcademicSectionMe
   c10: {
     key: "c10",
     label: "Class 10",
-    apiKey: "class_10",
+    educationLevel: "10th",
     priority: 2,
     role: "secondary",
     badge: "Supporting",
@@ -211,20 +239,37 @@ export function getVisibleAcademicKeys(level: EducationLevel): AcademicSectionKe
 }
 
 export function isSubjectRowBlank(row: SubjectRow): boolean {
-  return !row.subjectName.trim() && row.marksObtained === "" && row.maxMarks === "";
+  return (
+    !row.subjectName.trim() &&
+    row.marksObtained.trim() === "" &&
+    row.maxMarks.trim() === ""
+  );
 }
 
 export function validateSubjectRow(row: SubjectRow): SubjectRowValidationError | null {
   if (isSubjectRowBlank(row)) return null;
 
-  const obtained = row.marksObtained === "" ? null : Number(row.marksObtained);
-  const max = row.maxMarks === "" ? null : Number(row.maxMarks);
+  const rawObtained = row.marksObtained.trim();
+  const rawMax = row.maxMarks.trim();
 
-  if (obtained !== null && !(obtained >= 0)) {
-    return { bad: ["o"], message: "Marks obtained cannot be negative." };
+  const obtained = rawObtained === "" ? null : Number(rawObtained);
+  const max = rawMax === "" ? null : Number(rawMax);
+
+  if (obtained !== null && (!Number.isFinite(obtained) || obtained < 0)) {
+    return {
+      bad: ["o"],
+      message: Number.isFinite(obtained)
+        ? "Marks obtained cannot be negative."
+        : "Marks obtained must be a valid finite number.",
+    };
   }
-  if (max !== null && !(max > 0)) {
-    return { bad: ["m"], message: "Maximum marks must be greater than 0." };
+  if (max !== null && (!Number.isFinite(max) || max <= 0)) {
+    return {
+      bad: ["m"],
+      message: Number.isFinite(max)
+        ? "Maximum marks must be greater than 0."
+        : "Maximum marks must be a valid finite number.",
+    };
   }
   if (obtained !== null && max !== null && obtained > max) {
     return {
@@ -239,7 +284,7 @@ export function isSubjectRowPartial(row: SubjectRow): boolean {
   return (
     !isSubjectRowBlank(row) &&
     !validateSubjectRow(row) &&
-    (row.marksObtained === "") !== (row.maxMarks === "")
+    (row.marksObtained.trim() === "") !== (row.maxMarks.trim() === "")
   );
 }
 
@@ -249,12 +294,14 @@ export function calculateSectionAggregate(rows: SubjectRow[]): SectionAggregate 
   let max = 0;
 
   for (const row of rows) {
-    if (isSubjectRowBlank(row) || row.marksObtained === "" || row.maxMarks === "") {
+    const rawObtained = row.marksObtained.trim();
+    const rawMax = row.maxMarks.trim();
+    if (isSubjectRowBlank(row) || rawObtained === "" || rawMax === "") {
       continue;
     }
-    const o = Number(row.marksObtained);
-    const m = Number(row.maxMarks);
-    if (o >= 0 && m > 0 && o <= m) {
+    const o = Number(rawObtained);
+    const m = Number(rawMax);
+    if (Number.isFinite(o) && Number.isFinite(m) && o >= 0 && m > 0 && o <= m) {
       obtained += o;
       max += m;
       count += 1;
@@ -269,44 +316,32 @@ export function calculateSectionAggregate(rows: SubjectRow[]): SectionAggregate 
   };
 }
 
-export function formatNumber(value: number): string {
-  return String(+value.toFixed(2));
+/** Matches PostgreSQL NUMERIC(6,2) non-negative values (at most 4 integer digits and 2 decimals). */
+const DECIMAL_6_2_PATTERN = /^\d{1,4}(?:\.\d{1,2})?$/;
+
+export function isValidDecimalMarksValue(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || !DECIMAL_6_2_PATTERN.test(trimmed)) return false;
+  return Number.isFinite(Number(trimmed));
 }
 
-export function buildAcademicPayload(state: StudentProfileState) {
-  const keys = getVisibleAcademicKeys(state.level);
-  const records = keys.map((key) => {
-    const meta = ACADEMIC_SECTION_META[key];
-    const agg = calculateSectionAggregate(state.acad[key].rows);
-    const subjects = state.acad[key].rows
-      .filter((row) => !isSubjectRowBlank(row))
-      .map((row) => ({
-        name: row.subjectName.trim(),
-        marksObtained: row.marksObtained === "" ? null : Number(row.marksObtained),
-        maxMarks: row.maxMarks === "" ? null : Number(row.maxMarks),
-      }));
+/**
+ * True only when a subject row is complete and safe to serialize for subject_marks APIs.
+ * Incomplete or invalid rows remain local in React state until fixed by the student.
+ */
+export function isSubjectRowCompleteAndValid(row: SubjectRow): boolean {
+  const name = row.subjectName.trim();
+  if (name.length < 1 || name.length > 120) return false;
+  if (row.marksObtained.trim() === "" || row.maxMarks.trim() === "") return false;
+  if (
+    !isValidDecimalMarksValue(row.marksObtained) ||
+    !isValidDecimalMarksValue(row.maxMarks)
+  ) {
+    return false;
+  }
+  return validateSubjectRow(row) === null;
+}
 
-    return {
-      level: meta.apiKey,
-      priority: meta.priority,
-      role: meta.role,
-      subjects,
-      totalObtained: agg.count > 0 ? Number(agg.obtained.toFixed(2)) : null,
-      totalMax: agg.count > 0 ? Number(agg.max.toFixed(2)) : null,
-      percentage:
-        agg.count > 0 && agg.percentage !== null
-          ? Number(agg.percentage.toFixed(2))
-          : null,
-      subjectsCounted: agg.count,
-    };
-  });
-
-  const currentLevel =
-    state.level === "10th"
-      ? "class_10"
-      : state.level === "12th"
-        ? "class_12"
-        : null;
-
-  return { currentLevel, records };
+export function formatNumber(value: number): string {
+  return String(+value.toFixed(2));
 }

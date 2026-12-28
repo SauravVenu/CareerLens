@@ -27,12 +27,19 @@ interface StudentProfileWorkspaceProps {
 
 function cloneState(state: StudentProfileState): StudentProfileState {
   return {
+    fullName: state.fullName,
     level: state.level,
     board: state.board,
     about: state.about,
     acad: {
-      c10: { rows: state.acad.c10.rows.map((row) => ({ ...row })) },
-      c12: { rows: state.acad.c12.rows.map((row) => ({ ...row })) },
+      c10: {
+        ...state.acad.c10,
+        rows: state.acad.c10.rows.map((row) => ({ ...row })),
+      },
+      c12: {
+        ...state.acad.c12,
+        rows: state.acad.c12.rows.map((row) => ({ ...row })),
+      },
     },
     attributes: {
       strength: state.attributes.strength.map((entry) => ({ ...entry })),
@@ -57,11 +64,11 @@ export default function StudentProfileWorkspace({
   initialStudentName,
   initialProfile,
 }: StudentProfileWorkspaceProps) {
-  const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
-    JSON.stringify(createInitialStudentProfile(initialProfile))
-  );
   const [draft, setDraft] = useState<StudentProfileState>(() =>
     createInitialStudentProfile(initialProfile)
+  );
+  const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
+    JSON.stringify(draft)
   );
   const [statusMessage, setStatusMessage] = useState("");
   const [focusTargets, setFocusTargets] = useState<
@@ -80,8 +87,8 @@ export default function StudentProfileWorkspace({
       draft.acad[key].rows.some(
         (row) =>
           !isSubjectRowBlank(row) &&
-          row.marksObtained !== "" &&
-          row.maxMarks !== "" &&
+          row.marksObtained.trim() !== "" &&
+          row.maxMarks.trim() !== "" &&
           !validateSubjectRow(row)
       )
     );
@@ -117,6 +124,7 @@ export default function StudentProfileWorkspace({
       acad: {
         ...prev.acad,
         [sectionKey]: {
+          ...prev.acad[sectionKey],
           rows: prev.acad[sectionKey].rows.map((row) =>
             row.id === rowId ? { ...row, [field]: value } : row
           ),
@@ -133,6 +141,7 @@ export default function StudentProfileWorkspace({
       acad: {
         ...prev.acad,
         [sectionKey]: {
+          ...prev.acad[sectionKey],
           rows: [...prev.acad[sectionKey].rows, newRow],
         },
       },
@@ -147,6 +156,7 @@ export default function StudentProfileWorkspace({
       acad: {
         ...prev.acad,
         [sectionKey]: {
+          ...prev.acad[sectionKey],
           rows: prev.acad[sectionKey].rows.filter((row) => row.id !== rowId),
         },
       },
