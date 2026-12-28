@@ -902,93 +902,6 @@
   outline-offset: 2px;
 }
 
-/* Education Level Radio Cards */
-.auth-fieldset {
-  border: 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.auth-radio-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.auth-radio-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 62px;
-  min-width: 0;
-  padding: 12px 14px;
-  border: var(--border);
-  border-radius: 14px;
-  background-color: #FFFFFF;
-  cursor: pointer;
-  transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease;
-}
-
-.auth-radio-card:hover {
-  background-color: var(--yellow-soft);
-  transform: translate(-1px, -1px);
-  box-shadow: var(--shadow-sm);
-}
-
-.auth-radio-card.selected {
-  background-color: var(--mint);
-  box-shadow: var(--shadow-sm);
-}
-
-.auth-radio-card.invalid {
-  border-color: #B42318;
-  background-color: #FFF4F2;
-}
-
-.auth-radio-card:has(input:focus-visible) {
-  outline: 3px solid var(--ink);
-  outline-offset: 2px;
-}
-
-.auth-radio-dot {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-  border-radius: 999px;
-  border: 2px solid var(--ink);
-  background-color: var(--cream);
-  position: relative;
-}
-
-.auth-radio-card.selected .auth-radio-dot::after {
-  content: "";
-  position: absolute;
-  inset: 3px;
-  border-radius: 999px;
-  background-color: var(--ink);
-}
-
-.auth-radio-copy {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.25;
-  min-width: 0;
-}
-
-.auth-radio-title {
-  font-family: var(--font-plus-jakarta-sans), 'Plus Jakarta Sans', sans-serif;
-  font-size: 0.95rem;
-  font-weight: 800;
-  color: var(--ink);
-}
-
-.auth-radio-sub {
-  font-size: 0.78rem;
-  color: var(--ink-muted);
-}
-
 /* Single Accessible OTP Input */
 .auth-otp-input {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -1251,15 +1164,6 @@
 
   .auth-heading h1 {
     font-size: 1.55rem;
-  }
-
-  .auth-radio-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .auth-radio-card {
-    min-height: 54px;
-    padding: 10px 14px;
   }
 
   .auth-otp-input {
