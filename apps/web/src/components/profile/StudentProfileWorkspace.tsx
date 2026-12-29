@@ -3,13 +3,16 @@
 import { useCallback, useMemo, useState } from "react";
 import { createInitialStudentProfile } from "@/data/mockStudentProfile";
 import {
+  ACADEMIC_SECTION_META,
   ATTRIBUTE_ORDER,
   createSubjectRow,
   getVisibleAcademicKeys,
+  isAcademicCompletionStatusMissing,
   isSubjectRowBlank,
   validateSubjectRow,
   type AcademicSectionKey,
   type AttributeType,
+  type CompletionStatus,
   type EducationLevel,
   type StudentAttributeEntry,
   type StudentProfileState,
@@ -64,17 +67,37 @@ export default function StudentProfileWorkspace({
   initialStudentName,
   initialProfile,
 }: StudentProfileWorkspaceProps) {
-  const [draft, setDraft] = useState<StudentProfileState>(() =>
-    createInitialStudentProfile(initialProfile)
-  );
+  const [draft, setDraft] = useState<StudentProfileState>(() => {
+    const seededFullName =
+      initialProfile?.fullName ??
+      (initialStudentName?.trim().replace(/\s+/g, " ") || "");
+    return createInitialStudentProfile({
+      ...initialProfile,
+      fullName: seededFullName,
+    });
+  });
   const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
     JSON.stringify(draft)
   );
   const [statusMessage, setStatusMessage] = useState("");
+  const [completionStatusErrors, setCompletionStatusErrors] = useState<
+    Partial<Record<AcademicSectionKey, string>>
+  >({});
   const [focusTargets, setFocusTargets] = useState<
     Partial<Record<AcademicSectionKey, string | null>>
   >({});
   const [resetKey, setResetKey] = useState(0);
+
+  const visibleCompletionStatusErrors = useMemo(() => {
+    const active: Partial<Record<AcademicSectionKey, string>> = {};
+    for (const key of getVisibleAcademicKeys(draft.level)) {
+      const message = completionStatusErrors[key];
+      if (message && isAcademicCompletionStatusMissing(draft.acad[key])) {
+        active[key] = message;
+      }
+    }
+    return active;
+  }, [completionStatusErrors, draft.acad, draft.level]);
 
   const isDirty = useMemo(
     () => JSON.stringify(draft) !== savedSnapshot,
@@ -83,28 +106,58 @@ export default function StudentProfileWorkspace({
 
   const completedCount = useMemo(() => {
     const basicOk = Boolean(draft.level && draft.board);
-    const acadOk = getVisibleAcademicKeys(draft.level).some((key) =>
-      draft.acad[key].rows.some(
+    const acadOk = getVisibleAcademicKeys(draft.level).some((key) => {
+      const rows = draft.acad[key].rows;
+      return rows.some(
         (row) =>
           !isSubjectRowBlank(row) &&
           row.marksObtained.trim() !== "" &&
           row.maxMarks.trim() !== "" &&
-          !validateSubjectRow(row)
-      )
-    );
+          !validateSubjectRow(row, rows)
+      );
+    });
     const aboutOk = Boolean(draft.about.trim());
     const attrOk = ATTRIBUTE_ORDER.some((type) => draft.attributes[type].length > 0);
     return [basicOk, acadOk, aboutOk, attrOk].filter(Boolean).length;
   }, [draft]);
 
+  function handleFullNameChange(fullName: string) {
+    setStatusMessage("");
+    setDraft((prev) => ({ ...prev, fullName }));
+  }
+
   function handleLevelChange(nextLevel: Exclude<EducationLevel, "">) {
     setStatusMessage("");
+    setCompletionStatusErrors({});
     setDraft((prev) => ensureVisibleRows({ ...prev, level: nextLevel }));
   }
 
   function handleBoardChange(board: string) {
     setStatusMessage("");
     setDraft((prev) => ({ ...prev, board }));
+  }
+
+  function handleChangeCompletionStatus(
+    sectionKey: AcademicSectionKey,
+    completionStatus: CompletionStatus
+  ) {
+    setStatusMessage("");
+    setCompletionStatusErrors((prev) => {
+      if (!prev[sectionKey]) return prev;
+      const next = { ...prev };
+      delete next[sectionKey];
+      return next;
+    });
+    setDraft((prev) => ({
+      ...prev,
+      acad: {
+        ...prev.acad,
+        [sectionKey]: {
+          ...prev.acad[sectionKey],
+          completionStatus,
+        },
+      },
+    }));
   }
 
   function handleAboutChange(about: string) {
@@ -183,10 +236,50 @@ export default function StudentProfileWorkspace({
   }
 
   function handleSave() {
+    if (!(draft.fullName ?? "").trim()) {
+      setStatusMessage("Please enter your full name before saving.");
+      window.setTimeout(() => {
+        const fullNameInput = document.getElementById(
+          "profile-full-name"
+        ) as HTMLInputElement | null;
+        fullNameInput?.focus();
+      }, 0);
+      return;
+    }
+
+    const missingStatusErrors: Partial<Record<AcademicSectionKey, string>> = {};
+    let firstMissingStatusKey: AcademicSectionKey | null = null;
     for (const key of getVisibleAcademicKeys(draft.level)) {
-      for (const row of draft.acad[key].rows) {
-        if (validateSubjectRow(row)) {
-          setStatusMessage("Please correct the highlighted marks before saving.");
+      if (isAcademicCompletionStatusMissing(draft.acad[key])) {
+        missingStatusErrors[key] = `Please select whether ${ACADEMIC_SECTION_META[key].label} is Pursuing or Completed.`;
+        if (!firstMissingStatusKey) {
+          firstMissingStatusKey = key;
+        }
+      }
+    }
+    if (firstMissingStatusKey) {
+      setCompletionStatusErrors(missingStatusErrors);
+      setStatusMessage(
+        "Please select Pursuing or Completed for your academic records before saving."
+      );
+      const targetId = `status-${firstMissingStatusKey}-pursuing`;
+      window.setTimeout(() => {
+        const selectorBtn = document.getElementById(
+          targetId
+        ) as HTMLButtonElement | null;
+        selectorBtn?.focus();
+      }, 0);
+      return;
+    }
+    setCompletionStatusErrors({});
+
+    for (const key of getVisibleAcademicKeys(draft.level)) {
+      const rows = draft.acad[key].rows;
+      for (const row of rows) {
+        if (validateSubjectRow(row, rows)) {
+          setStatusMessage(
+            "Please correct the highlighted academic entries before saving."
+          );
           window.setTimeout(() => {
             const firstInvalid = document.querySelector<HTMLInputElement>(
               ".profile-subj input[aria-invalid='true']"
@@ -215,6 +308,7 @@ export default function StudentProfileWorkspace({
   function handleDiscard() {
     const restored = JSON.parse(savedSnapshot) as StudentProfileState;
     setDraft(restored);
+    setCompletionStatusErrors({});
     setStatusMessage("");
     setResetKey((prev) => prev + 1);
   }
@@ -225,14 +319,16 @@ export default function StudentProfileWorkspace({
 
       <main className="profile-page">
         <ProfileWelcome
-          studentName={initialStudentName}
+          studentName={draft.fullName?.trim() ? draft.fullName : initialStudentName}
           completedCount={completedCount}
         />
 
         <div>
           <BasicInfoSection
+            fullName={draft.fullName ?? ""}
             level={draft.level}
             board={draft.board}
+            onFullNameChange={handleFullNameChange}
             onLevelChange={handleLevelChange}
             onBoardChange={handleBoardChange}
           />
@@ -240,8 +336,10 @@ export default function StudentProfileWorkspace({
           <AcademicRecordsSection
             level={draft.level}
             acad={draft.acad}
+            completionStatusErrors={visibleCompletionStatusErrors}
             focusTargets={focusTargets}
             onFocusHandled={handleFocusHandled}
+            onChangeCompletionStatus={handleChangeCompletionStatus}
             onChangeRow={handleChangeRow}
             onAddRow={handleAddRow}
             onRemoveRow={handleRemoveRow}

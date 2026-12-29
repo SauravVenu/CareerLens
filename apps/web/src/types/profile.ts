@@ -59,8 +59,10 @@ export interface StudentProfileState {
   attributes: Record<AttributeType, StudentAttributeEntry[]>;
 }
 
+export const MAX_MARKS_VALUE = 9999.99;
+
 export interface SubjectRowValidationError {
-  bad: ("o" | "m")[];
+  bad: ("n" | "o" | "m")[];
   message: string;
 }
 
@@ -246,31 +248,138 @@ export function isSubjectRowBlank(row: SubjectRow): boolean {
   );
 }
 
-export function validateSubjectRow(row: SubjectRow): SubjectRowValidationError | null {
+export function isValidCompletionStatus(
+  value: unknown
+): value is CompletionStatus {
+  return value === "pursuing" || value === "completed";
+}
+
+/**
+ * True when an academic section has any non-blank subject row or non-empty
+ * metadata, meaning the student has started filling out this academic record.
+ */
+export function hasAcademicSectionContent(
+  section: AcademicSectionData
+): boolean {
+  const hasNonBlankRow = section.rows.some((row) => !isSubjectRowBlank(row));
+  const hasMetadata =
+    Boolean(section.stream?.trim()) ||
+    Boolean(section.boardOrCurriculum?.trim()) ||
+    (section.academicYear !== null && section.academicYear !== undefined);
+  return hasNonBlankRow || hasMetadata;
+}
+
+/**
+ * True when a new, unsaved academic section has content but no explicit
+ * completion status ("pursuing" | "completed") selected yet.
+ * Persisted records (with recordId) and completely unused sections return false.
+ */
+export function isAcademicCompletionStatusMissing(
+  section: AcademicSectionData
+): boolean {
+  if (section.recordId) return false;
+  if (isValidCompletionStatus(section.completionStatus)) return false;
+  return hasAcademicSectionContent(section);
+}
+
+/** Matches non-negative decimal strings with at most 2 decimal places. */
+const DECIMAL_2_PLACES_PATTERN = /^(?:\d+|\d*\.\d{1,2})$/;
+
+export function isValidDecimalMarksValue(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || !DECIMAL_2_PLACES_PATTERN.test(trimmed)) return false;
+  const num = Number(trimmed);
+  return Number.isFinite(num) && num >= 0 && num <= MAX_MARKS_VALUE;
+}
+
+export function validateSubjectRow(
+  row: SubjectRow,
+  allRows?: SubjectRow[]
+): SubjectRowValidationError | null {
   if (isSubjectRowBlank(row)) return null;
 
+  const trimmedName = row.subjectName.trim();
   const rawObtained = row.marksObtained.trim();
   const rawMax = row.maxMarks.trim();
+
+  if (!trimmedName && (rawObtained !== "" || rawMax !== "")) {
+    return {
+      bad: ["n"],
+      message: "Please enter a subject name when adding marks.",
+    };
+  }
+
+  if (
+    trimmedName &&
+    allRows?.some(
+      (other) =>
+        other.id !== row.id &&
+        other.subjectName.trim().toLowerCase() === trimmedName.toLowerCase()
+    )
+  ) {
+    return {
+      bad: ["n"],
+      message: "This subject is already added in this academic record.",
+    };
+  }
 
   const obtained = rawObtained === "" ? null : Number(rawObtained);
   const max = rawMax === "" ? null : Number(rawMax);
 
-  if (obtained !== null && (!Number.isFinite(obtained) || obtained < 0)) {
-    return {
-      bad: ["o"],
-      message: Number.isFinite(obtained)
-        ? "Marks obtained cannot be negative."
-        : "Marks obtained must be a valid finite number.",
-    };
+  if (obtained !== null) {
+    if (!Number.isFinite(obtained)) {
+      return {
+        bad: ["o"],
+        message: "Marks obtained must be a valid finite number.",
+      };
+    }
+    if (obtained < 0) {
+      return {
+        bad: ["o"],
+        message: "Marks obtained cannot be negative.",
+      };
+    }
+    if (!DECIMAL_2_PLACES_PATTERN.test(rawObtained)) {
+      return {
+        bad: ["o"],
+        message: "Marks obtained can have at most 2 decimal places.",
+      };
+    }
+    if (obtained > MAX_MARKS_VALUE) {
+      return {
+        bad: ["o"],
+        message: `Marks obtained cannot exceed ${MAX_MARKS_VALUE}.`,
+      };
+    }
   }
-  if (max !== null && (!Number.isFinite(max) || max <= 0)) {
-    return {
-      bad: ["m"],
-      message: Number.isFinite(max)
-        ? "Maximum marks must be greater than 0."
-        : "Maximum marks must be a valid finite number.",
-    };
+
+  if (max !== null) {
+    if (!Number.isFinite(max)) {
+      return {
+        bad: ["m"],
+        message: "Maximum marks must be a valid finite number.",
+      };
+    }
+    if (max <= 0) {
+      return {
+        bad: ["m"],
+        message: "Maximum marks must be greater than 0.",
+      };
+    }
+    if (!DECIMAL_2_PLACES_PATTERN.test(rawMax)) {
+      return {
+        bad: ["m"],
+        message: "Maximum marks can have at most 2 decimal places.",
+      };
+    }
+    if (max > MAX_MARKS_VALUE) {
+      return {
+        bad: ["m"],
+        message: `Maximum marks cannot exceed ${MAX_MARKS_VALUE}.`,
+      };
+    }
   }
+
   if (obtained !== null && max !== null && obtained > max) {
     return {
       bad: ["o", "m"],
@@ -280,10 +389,13 @@ export function validateSubjectRow(row: SubjectRow): SubjectRowValidationError |
   return null;
 }
 
-export function isSubjectRowPartial(row: SubjectRow): boolean {
+export function isSubjectRowPartial(
+  row: SubjectRow,
+  allRows?: SubjectRow[]
+): boolean {
   return (
     !isSubjectRowBlank(row) &&
-    !validateSubjectRow(row) &&
+    !validateSubjectRow(row, allRows) &&
     (row.marksObtained.trim() === "") !== (row.maxMarks.trim() === "")
   );
 }
@@ -296,7 +408,12 @@ export function calculateSectionAggregate(rows: SubjectRow[]): SectionAggregate 
   for (const row of rows) {
     const rawObtained = row.marksObtained.trim();
     const rawMax = row.maxMarks.trim();
-    if (isSubjectRowBlank(row) || rawObtained === "" || rawMax === "") {
+    if (
+      isSubjectRowBlank(row) ||
+      rawObtained === "" ||
+      rawMax === "" ||
+      validateSubjectRow(row, rows) !== null
+    ) {
       continue;
     }
     const o = Number(rawObtained);
@@ -314,15 +431,6 @@ export function calculateSectionAggregate(rows: SubjectRow[]): SectionAggregate 
     max,
     percentage: max > 0 ? (obtained / max) * 100 : null,
   };
-}
-
-/** Matches PostgreSQL NUMERIC(6,2) non-negative values (at most 4 integer digits and 2 decimals). */
-const DECIMAL_6_2_PATTERN = /^\d{1,4}(?:\.\d{1,2})?$/;
-
-export function isValidDecimalMarksValue(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed || !DECIMAL_6_2_PATTERN.test(trimmed)) return false;
-  return Number.isFinite(Number(trimmed));
 }
 
 /**

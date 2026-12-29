@@ -29,6 +29,7 @@ import type {
 import {
   ATTRIBUTE_ORDER,
   isSubjectRowCompleteAndValid,
+  isValidCompletionStatus,
   type AcademicSectionData,
   type AcademicSectionKey,
   type AttributeType,
@@ -255,6 +256,8 @@ export function buildAttributeCrudOperations(
 
 /**
  * Build POST /api/v1/academics payload for one academic level.
+ * Returns null if completionStatus is missing or invalid so callers never rely
+ * on the backend's silent "completed" default for a new record.
  * Never includes client-calculated overall_percentage, totals, IDs, or timestamps.
  */
 export function toAcademicRecordCreateRequest(
@@ -263,14 +266,16 @@ export function toAcademicRecordCreateRequest(
     AcademicSectionData,
     "completionStatus" | "stream" | "boardOrCurriculum" | "academicYear"
   >
-): AcademicRecordCreateRequest {
+): AcademicRecordCreateRequest | null {
+  if (!isValidCompletionStatus(section.completionStatus)) {
+    return null;
+  }
+
   const payload: AcademicRecordCreateRequest = {
     education_level: sectionKeyToEducationLevel(sectionKey),
+    completion_status: section.completionStatus,
   };
 
-  if (section.completionStatus !== undefined) {
-    payload.completion_status = section.completionStatus;
-  }
   if (section.stream !== undefined) {
     payload.stream = toNullableTrimmed(section.stream);
   }
@@ -301,7 +306,7 @@ export function toAcademicRecordPatchRequest(
   const patch: AcademicRecordPatchRequest = {};
 
   if (
-    next.completionStatus !== undefined &&
+    isValidCompletionStatus(next.completionStatus) &&
     next.completionStatus !== previous.completionStatus
   ) {
     patch.completion_status = next.completionStatus;
@@ -319,8 +324,10 @@ export function toAcademicRecordPatchRequest(
     if (nextBoard !== prevBoard) patch.board_or_curriculum = nextBoard;
   }
 
-  if (next.academicYear !== previous.academicYear) {
-    patch.academic_year = next.academicYear ?? null;
+  const prevYear = previous.academicYear ?? null;
+  const nextYear = next.academicYear ?? null;
+  if (nextYear !== prevYear) {
+    patch.academic_year = nextYear;
   }
 
   return Object.keys(patch).length > 0 ? patch : null;

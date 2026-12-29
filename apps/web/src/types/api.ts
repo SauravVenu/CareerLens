@@ -148,9 +148,13 @@ export type StudentAttributeListResponse = ApiCollectionResponse<StudentAttribut
 /* Academic Records (/api/v1/academics)                                       */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Frontend create payload for POST /api/v1/academics.
+ * Explicitly requires completion_status so new records never rely on the backend's silent "completed" default.
+ */
 export interface AcademicRecordCreateRequest {
   education_level: ApiEducationLevel;
-  completion_status?: ApiCompletionStatus;
+  completion_status: ApiCompletionStatus;
   stream?: string | null;
   board_or_curriculum?: string | null;
   academic_year?: number | null;

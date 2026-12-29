@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import {
+  MAX_MARKS_VALUE,
   PARTIAL_ROW_NOTE,
   isSubjectRowPartial,
   validateSubjectRow,
@@ -57,8 +58,9 @@ export default function SubjectMarksEditor({
           </div>
 
           {rows.map((row, index) => {
-            const error = validateSubjectRow(row);
-            const partial = isSubjectRowPartial(row);
+            const error = validateSubjectRow(row, rows);
+            const partial = isSubjectRowPartial(row, rows);
+            const isNameInvalid = Boolean(error?.bad.includes("n"));
             const isObtainedInvalid = Boolean(error?.bad.includes("o"));
             const isMaxInvalid = Boolean(error?.bad.includes("m"));
             const trimmedName = row.subjectName.trim();
@@ -78,10 +80,11 @@ export default function SubjectMarksEditor({
                     }}
                     type="text"
                     className="profile-control"
-                    maxLength={60}
+                    maxLength={120}
                     autoComplete="off"
                     placeholder="e.g. Mathematics"
                     aria-label={`Subject name, subject ${index + 1}`}
+                    aria-invalid={isNameInvalid || undefined}
                     value={row.subjectName}
                     onChange={(event) =>
                       onChangeRow(row.id, "subjectName", event.target.value)
@@ -94,7 +97,8 @@ export default function SubjectMarksEditor({
                   <input
                     type="number"
                     min={0}
-                    step="any"
+                    max={MAX_MARKS_VALUE}
+                    step="0.01"
                     inputMode="decimal"
                     className="profile-control"
                     placeholder="e.g. 85"
@@ -112,7 +116,8 @@ export default function SubjectMarksEditor({
                   <input
                     type="number"
                     min={0}
-                    step="any"
+                    max={MAX_MARKS_VALUE}
+                    step="0.01"
                     inputMode="decimal"
                     className="profile-control"
                     placeholder="e.g. 100"

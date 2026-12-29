@@ -5,6 +5,7 @@ import {
   calculateSectionAggregate,
   formatNumber,
   type AcademicSectionKey,
+  type CompletionStatus,
   type SubjectRow,
 } from "@/types/profile";
 import SubjectMarksEditor from "./SubjectMarksEditor";
@@ -12,9 +13,13 @@ import SubjectMarksEditor from "./SubjectMarksEditor";
 interface AcademicRecordCardProps {
   sectionKey: AcademicSectionKey;
   showRoleBadge: boolean;
+  completionStatus?: CompletionStatus;
+  completionStatusError?: string;
+  serverOverallPercentage?: string | null;
   rows: SubjectRow[];
   focusRowId: string | null;
   onFocusHandled: () => void;
+  onChangeCompletionStatus: (status: CompletionStatus) => void;
   onChangeRow: (
     rowId: string,
     field: "subjectName" | "marksObtained" | "maxMarks",
@@ -24,18 +29,34 @@ interface AcademicRecordCardProps {
   onRemoveRow: (rowId: string) => void;
 }
 
+function parseServerPercentage(raw: string | null | undefined): number | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < 0 || value > 100) return null;
+  return value;
+}
+
 export default function AcademicRecordCard({
   sectionKey,
   showRoleBadge,
+  completionStatus,
+  completionStatusError,
+  serverOverallPercentage,
   rows,
   focusRowId,
   onFocusHandled,
+  onChangeCompletionStatus,
   onChangeRow,
   onAddRow,
   onRemoveRow,
 }: AcademicRecordCardProps) {
   const meta = ACADEMIC_SECTION_META[sectionKey];
   const agg = calculateSectionAggregate(rows);
+  const parsedServerPct = parseServerPercentage(serverOverallPercentage);
+  const formattedServerPct =
+    parsedServerPct !== null ? serverOverallPercentage!.trim() : null;
 
   return (
     <div
@@ -52,7 +73,53 @@ export default function AcademicRecordCard({
             </>
           )}
         </h3>
+
+        <div
+          id={`status-${sectionKey}`}
+          className={
+            completionStatusError
+              ? "profile-status-group invalid"
+              : "profile-status-group"
+          }
+          role="group"
+          aria-label={`${meta.label} completion status`}
+        >
+          <button
+            id={`status-${sectionKey}-pursuing`}
+            type="button"
+            className="profile-opt profile-status-opt"
+            aria-pressed={completionStatus === "pursuing"}
+            aria-describedby={
+              completionStatusError ? `status-err-${sectionKey}` : undefined
+            }
+            onClick={() => onChangeCompletionStatus("pursuing")}
+          >
+            Pursuing
+          </button>
+          <button
+            id={`status-${sectionKey}-completed`}
+            type="button"
+            className="profile-opt profile-status-opt"
+            aria-pressed={completionStatus === "completed"}
+            aria-describedby={
+              completionStatusError ? `status-err-${sectionKey}` : undefined
+            }
+            onClick={() => onChangeCompletionStatus("completed")}
+          >
+            Completed
+          </button>
+        </div>
       </div>
+
+      {completionStatusError && (
+        <p
+          id={`status-err-${sectionKey}`}
+          className="profile-status-err"
+          role="alert"
+        >
+          {completionStatusError}
+        </p>
+      )}
 
       {showRoleBadge && <p className="profile-hint profile-acard-sub">{meta.sub}</p>}
 
@@ -80,6 +147,21 @@ export default function AcademicRecordCard({
             </span>
             <span className="profile-meter" aria-hidden="true">
               <i style={{ width: `${Math.min(100, agg.percentage)}%` }} />
+            </span>
+            {parsedServerPct !== null &&
+              formatNumber(parsedServerPct) !== formatNumber(agg.percentage) && (
+                <span className="profile-hint profile-agg-saved">
+                  Saved aggregate: <b>{formattedServerPct}%</b>
+                </span>
+              )}
+          </>
+        ) : parsedServerPct !== null ? (
+          <>
+            <span>
+              Saved aggregate <b>{formattedServerPct}%</b>
+            </span>
+            <span className="profile-meter" aria-hidden="true">
+              <i style={{ width: `${Math.min(100, parsedServerPct)}%` }} />
             </span>
           </>
         ) : (
