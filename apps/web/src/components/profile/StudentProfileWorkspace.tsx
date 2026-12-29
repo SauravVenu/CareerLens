@@ -63,19 +63,31 @@ function ensureVisibleRows(state: StudentProfileState): StudentProfileState {
   return next;
 }
 
+function normalizeAcademicStatuses(
+  state: StudentProfileState
+): StudentProfileState {
+  if (state.level === "12th" && state.acad.c10.completionStatus !== "completed") {
+    return {
+      ...state,
+      acad: {
+        ...state.acad,
+        c10: {
+          ...state.acad.c10,
+          completionStatus: "completed",
+        },
+      },
+    };
+  }
+  return state;
+}
+
 export default function StudentProfileWorkspace({
   initialStudentName,
   initialProfile,
 }: StudentProfileWorkspaceProps) {
-  const [draft, setDraft] = useState<StudentProfileState>(() => {
-    const seededFullName =
-      initialProfile?.fullName ??
-      (initialStudentName?.trim().replace(/\s+/g, " ") || "");
-    return createInitialStudentProfile({
-      ...initialProfile,
-      fullName: seededFullName,
-    });
-  });
+  const [draft, setDraft] = useState<StudentProfileState>(() =>
+    normalizeAcademicStatuses(createInitialStudentProfile(initialProfile))
+  );
   const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
     JSON.stringify(draft)
   );
@@ -121,15 +133,22 @@ export default function StudentProfileWorkspace({
     return [basicOk, acadOk, aboutOk, attrOk].filter(Boolean).length;
   }, [draft]);
 
-  function handleFullNameChange(fullName: string) {
-    setStatusMessage("");
-    setDraft((prev) => ({ ...prev, fullName }));
-  }
-
   function handleLevelChange(nextLevel: Exclude<EducationLevel, "">) {
     setStatusMessage("");
     setCompletionStatusErrors({});
-    setDraft((prev) => ensureVisibleRows({ ...prev, level: nextLevel }));
+    setDraft((prev) => {
+      const next = ensureVisibleRows({ ...prev, level: nextLevel });
+      if (nextLevel === "12th") {
+        next.acad.c10.completionStatus = "completed";
+      } else if (
+        nextLevel === "10th" &&
+        prev.level === "12th" &&
+        !prev.acad.c10.recordId
+      ) {
+        next.acad.c10.completionStatus = undefined;
+      }
+      return next;
+    });
   }
 
   function handleBoardChange(board: string) {
@@ -148,16 +167,21 @@ export default function StudentProfileWorkspace({
       delete next[sectionKey];
       return next;
     });
-    setDraft((prev) => ({
-      ...prev,
-      acad: {
-        ...prev.acad,
-        [sectionKey]: {
-          ...prev.acad[sectionKey],
-          completionStatus,
+    setDraft((prev) => {
+      if (sectionKey === "c10" && prev.level === "12th") {
+        return prev;
+      }
+      return {
+        ...prev,
+        acad: {
+          ...prev.acad,
+          [sectionKey]: {
+            ...prev.acad[sectionKey],
+            completionStatus,
+          },
         },
-      },
-    }));
+      };
+    });
   }
 
   function handleAboutChange(about: string) {
@@ -236,17 +260,6 @@ export default function StudentProfileWorkspace({
   }
 
   function handleSave() {
-    if (!(draft.fullName ?? "").trim()) {
-      setStatusMessage("Please enter your full name before saving.");
-      window.setTimeout(() => {
-        const fullNameInput = document.getElementById(
-          "profile-full-name"
-        ) as HTMLInputElement | null;
-        fullNameInput?.focus();
-      }, 0);
-      return;
-    }
-
     const missingStatusErrors: Partial<Record<AcademicSectionKey, string>> = {};
     let firstMissingStatusKey: AcademicSectionKey | null = null;
     for (const key of getVisibleAcademicKeys(draft.level)) {
@@ -315,20 +328,22 @@ export default function StudentProfileWorkspace({
 
   return (
     <div className="profile-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       <ProfileHeader />
 
-      <main className="profile-page">
+      <main id="main-content" className="profile-page">
         <ProfileWelcome
-          studentName={draft.fullName?.trim() ? draft.fullName : initialStudentName}
+          studentName={initialStudentName ?? draft.fullName}
           completedCount={completedCount}
         />
 
         <div>
           <BasicInfoSection
-            fullName={draft.fullName ?? ""}
             level={draft.level}
             board={draft.board}
-            onFullNameChange={handleFullNameChange}
             onLevelChange={handleLevelChange}
             onBoardChange={handleBoardChange}
           />

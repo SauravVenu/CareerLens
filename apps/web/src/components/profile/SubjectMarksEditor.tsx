@@ -64,6 +64,17 @@ export default function SubjectMarksEditor({
             const isObtainedInvalid = Boolean(error?.bad.includes("o"));
             const isMaxInvalid = Boolean(error?.bad.includes("m"));
             const trimmedName = row.subjectName.trim();
+            const errId = `subj-err-${sectionKey}-${row.id}`;
+            const noteId = `subj-note-${sectionKey}-${row.id}`;
+            const nameDescribedBy = isNameInvalid ? errId : undefined;
+            const obtainedDescribedBy =
+              [isObtainedInvalid ? errId : "", partial ? noteId : ""]
+                .filter(Boolean)
+                .join(" ") || undefined;
+            const maxDescribedBy =
+              [isMaxInvalid ? errId : "", partial ? noteId : ""]
+                .filter(Boolean)
+                .join(" ") || undefined;
 
             return (
               <div
@@ -85,6 +96,7 @@ export default function SubjectMarksEditor({
                     placeholder="e.g. Mathematics"
                     aria-label={`Subject name, subject ${index + 1}`}
                     aria-invalid={isNameInvalid || undefined}
+                    aria-describedby={nameDescribedBy}
                     value={row.subjectName}
                     onChange={(event) =>
                       onChangeRow(row.id, "subjectName", event.target.value)
@@ -104,6 +116,7 @@ export default function SubjectMarksEditor({
                     placeholder="e.g. 85"
                     aria-label={`Marks obtained, subject ${index + 1}`}
                     aria-invalid={isObtainedInvalid || undefined}
+                    aria-describedby={obtainedDescribedBy}
                     value={row.marksObtained}
                     onChange={(event) =>
                       onChangeRow(row.id, "marksObtained", event.target.value)
@@ -123,6 +136,7 @@ export default function SubjectMarksEditor({
                     placeholder="e.g. 100"
                     aria-label={`Maximum marks, subject ${index + 1}`}
                     aria-invalid={isMaxInvalid || undefined}
+                    aria-describedby={maxDescribedBy}
                     value={row.maxMarks}
                     onChange={(event) =>
                       onChangeRow(row.id, "maxMarks", event.target.value)
@@ -152,10 +166,12 @@ export default function SubjectMarksEditor({
                   </svg>
                 </button>
 
-                <p className="profile-rerr" aria-live="polite">
+                <p id={errId} className="profile-rerr" aria-live="polite">
                   {error ? error.message : ""}
                 </p>
-                <p className="profile-rnote">{partial ? PARTIAL_ROW_NOTE : ""}</p>
+                <p id={noteId} className="profile-rnote">
+                  {partial ? PARTIAL_ROW_NOTE : ""}
+                </p>
               </div>
             );
           })}

@@ -9,6 +9,10 @@ interface AuthLayoutProps {
 export default function AuthLayout({ children, activePage }: AuthLayoutProps) {
   return (
     <div className="auth-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       <header className="site-header">
         <div className="container nav-inner">
           <Link href="/" className="brand">
@@ -37,7 +41,7 @@ export default function AuthLayout({ children, activePage }: AuthLayoutProps) {
         </div>
       </header>
 
-      <main className="auth-main">
+      <main id="main-content" className="auth-main">
         <div className="container auth-container">{children}</div>
       </main>
 

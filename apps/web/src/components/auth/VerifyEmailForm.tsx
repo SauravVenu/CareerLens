@@ -115,7 +115,6 @@ export default function VerifyEmailForm() {
             inputMode="numeric"
             autoComplete="one-time-code"
             pattern="\d{6}"
-            maxLength={6}
             enterKeyHint="done"
             required
             className="auth-input auth-otp-input"

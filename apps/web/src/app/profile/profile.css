@@ -242,10 +242,6 @@
 }
 
 /* ---------- Basic information ---------- */
-.profile-name-label {
-  margin-bottom: 24px;
-}
-
 .profile-basic-body > h3:first-child {
   margin-top: 0;
 }
@@ -360,6 +356,20 @@
   font-size: 13px;
 }
 
+.profile-status-fixed {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 99px;
+  background-color: #E4EDE2;
+  color: #2E4A2B;
+  border: 1px solid #3F5E3B55;
+  font-family: var(--font-dm-sans), 'DM Sans', system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+}
+
 .profile-status-group.invalid .profile-status-opt {
   border-color: #B3261E;
   box-shadow: 0 0 0 2px #B3261E22;
@@ -428,6 +438,7 @@
   display: none;
 }
 
+.profile-control[aria-invalid="true"],
 .profile-subj input[aria-invalid="true"] {
   border-color: #B3261E;
   box-shadow: 0 0 0 3px #B3261E22;
@@ -587,6 +598,12 @@
   gap: 8px;
   flex: 1;
   min-width: 0;
+}
+
+.profile-skills-edit-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .profile-skills-new {
