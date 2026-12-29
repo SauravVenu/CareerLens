@@ -5,6 +5,11 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import { createInitialStudentProfile } from "@/data/mockStudentProfile";
 import {
+  AttributesServiceError,
+  loadStudentAttributes,
+  syncStudentAttributes,
+} from "@/lib/attributesService";
+import {
   applyProfileResponseToState,
   extractSignupFullName,
   loadStudentProfile,
@@ -113,8 +118,12 @@ export default function StudentProfileWorkspace({
       const { profile } = await loadStudentProfile();
       if (profile) {
         setProfileExists(true);
+        const attributes = await loadStudentAttributes();
         setDraft((prev) => {
-          const merged = ensureVisibleRows(applyProfileResponseToState(prev, profile));
+          const merged = ensureVisibleRows({
+            ...applyProfileResponseToState(prev, profile),
+            attributes,
+          });
           setSavedSnapshot(JSON.stringify(merged));
           return merged;
         });
@@ -133,7 +142,11 @@ export default function StudentProfileWorkspace({
         }
       }
     } catch (err) {
-      if (err instanceof ProfileServiceError && err.code === "SESSION_EXPIRED") {
+      if (
+        (err instanceof ProfileServiceError ||
+          err instanceof AttributesServiceError) &&
+        err.code === "SESSION_EXPIRED"
+      ) {
         await signOut();
         router.replace("/login?next=/profile");
         return;
@@ -386,26 +399,43 @@ export default function StudentProfileWorkspace({
         next: prepared,
       });
 
-      const nextState = result.profile
-        ? ensureVisibleRows(applyProfileResponseToState(prepared, result.profile))
-        : prepared;
-
       if (result.created || result.profile) {
         setProfileExists(true);
         void refreshAuthMe();
       }
+
+      const attrSync = await syncStudentAttributes({
+        previous: previousSaved.attributes,
+        next: prepared.attributes,
+      });
+
+      const nextState: StudentProfileState = ensureVisibleRows({
+        ...(result.profile
+          ? applyProfileResponseToState(prepared, result.profile)
+          : prepared),
+        attributes: attrSync.attributes,
+      });
+
+      const hasAttrChanges =
+        attrSync.createdCount > 0 ||
+        attrSync.updatedCount > 0 ||
+        attrSync.deletedCount > 0;
 
       setDraft(nextState);
       setSavedSnapshot(JSON.stringify(nextState));
       setStatusMessage(
         result.created
           ? "✓ Profile created and saved"
-          : result.updated
-            ? "✓ Profile saved"
+          : result.updated || hasAttrChanges
+            ? "✓ Profile and attributes saved"
             : "✓ Saved for this session"
       );
     } catch (err) {
-      if (err instanceof ProfileServiceError && err.code === "SESSION_EXPIRED") {
+      if (
+        (err instanceof ProfileServiceError ||
+          err instanceof AttributesServiceError) &&
+        err.code === "SESSION_EXPIRED"
+      ) {
         await signOut();
         router.replace("/login?next=/profile");
         return;
