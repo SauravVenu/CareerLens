@@ -112,9 +112,158 @@ export function getSupabaseUrl(): string {
   return parsed.origin;
 }
 
+const PUBLISHABLE_KEY_PATTERN = /^sb_publishable_[A-Za-z0-9_-]{8,}$/;
+const BASE64URL_SEGMENT_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+function hasOwn(obj: Record<string, unknown>, prop: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, prop);
+}
+
+function decodeBase64UrlJsonObject(
+  segment: string
+): Record<string, unknown> | null {
+  if (!BASE64URL_SEGMENT_PATTERN.test(segment) || segment.length % 4 === 1) {
+    return null;
+  }
+
+  const base64 = segment.replace(/-/g, "+").replace(/_/g, "/");
+  const paddingLength = (4 - (base64.length % 4)) % 4;
+  const padded = base64 + "=".repeat(paddingLength);
+
+  let binary: string;
+  try {
+    binary = atob(padded);
+  } catch {
+    return null;
+  }
+
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+
+  let jsonText: string;
+  try {
+    jsonText = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return null;
+  }
+
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+
+  return parsed as Record<string, unknown>;
+}
+
+function validateLegacySupabaseAnonJwt(key: string): void {
+  const envKey: PublicEnvKey = "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY";
+  const parts = key.split(".");
+
+  if (
+    parts.length !== 3 ||
+    !parts.every((part) => BASE64URL_SEGMENT_PATTERN.test(part))
+  ) {
+    throw new FrontendEnvError(
+      envKey,
+      "Invalid NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: malformed JWT key."
+    );
+  }
+
+  const header = decodeBase64UrlJsonObject(parts[0]);
+  const payload = decodeBase64UrlJsonObject(parts[1]);
+
+  if (!header || !payload) {
+    throw new FrontendEnvError(
+      envKey,
+      "Invalid NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: malformed JWT key."
+    );
+  }
+
+  const role = hasOwn(payload, "role") ? payload.role : undefined;
+  if (typeof role === "string" && role.trim().toLowerCase() === "service_role") {
+    throw new FrontendEnvError(
+      envKey,
+      "Security error: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY must not contain a Supabase service_role JWT. Use a publishable key (sb_publishable_*) or legacy anon JWT only."
+    );
+  }
+
+  const alg = hasOwn(header, "alg") ? header.alg : undefined;
+  if (
+    typeof alg !== "string" ||
+    alg.trim().length === 0 ||
+    alg.trim().toLowerCase() === "none"
+  ) {
+    throw new FrontendEnvError(
+      envKey,
+      "Invalid NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: malformed JWT key."
+    );
+  }
+
+  if (hasOwn(header, "typ")) {
+    const typ = header.typ;
+    if (typeof typ !== "string" || typ.trim().toLowerCase() !== "jwt") {
+      throw new FrontendEnvError(
+        envKey,
+        "Invalid NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: malformed JWT key."
+      );
+    }
+  }
+
+  if (hasOwn(payload, "iss")) {
+    const iss = payload.iss;
+    if (typeof iss !== "string" || iss.trim().length === 0) {
+      throw new FrontendEnvError(
+        envKey,
+        "Invalid NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: malformed JWT key."
+      );
+    }
+  }
+
+  if (hasOwn(payload, "iat")) {
+    const iat = payload.iat;
+    if (typeof iat !== "number" || !Number.isFinite(iat)) {
+      throw new FrontendEnvError(
+        envKey,
+        "Invalid NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: malformed JWT key."
+      );
+    }
+  }
+
+  if (hasOwn(payload, "exp")) {
+    const exp = payload.exp;
+    if (typeof exp !== "number" || !Number.isFinite(exp)) {
+      throw new FrontendEnvError(
+        envKey,
+        "Invalid NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: malformed JWT key."
+      );
+    }
+  }
+
+  if (role !== "anon") {
+    throw new FrontendEnvError(
+      envKey,
+      'Invalid NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: legacy JWT keys must have role "anon".'
+    );
+  }
+}
+
 /**
  * Validated Supabase publishable key for browser-side Auth and Path A requests.
- * Rejects accidental secret keys (`sb_secret_*`).
+ * Accepts Supabase publishable keys (`sb_publishable_*`) and legacy `anon` JWT keys.
+ * Fails closed against `sb_secret_*`, legacy `service_role` JWTs, malformed JWTs,
+ * and unrecognized key formats without exposing key values in error messages.
+ *
+ * Note: Client-side JWT payload parsing is a fail-closed misconfiguration guard only;
+ * a syntactically valid payload is never trusted for security. Cryptographic signature
+ * verification and authorization are always enforced server-side by Supabase.
  */
 export function getSupabasePublishableKey(): string {
   const key = readRequired(
@@ -129,7 +278,25 @@ export function getSupabasePublishableKey(): string {
     );
   }
 
-  return key;
+  if (key.startsWith("sb_publishable_")) {
+    if (!PUBLISHABLE_KEY_PATTERN.test(key)) {
+      throw new FrontendEnvError(
+        "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+        "Invalid NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY format. Expected a valid Supabase publishable key (sb_publishable_*) or legacy anon JWT."
+      );
+    }
+    return key;
+  }
+
+  if (key.includes(".")) {
+    validateLegacySupabaseAnonJwt(key);
+    return key;
+  }
+
+  throw new FrontendEnvError(
+    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+    "Invalid NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY format. Expected a Supabase publishable key (sb_publishable_*) or legacy anon JWT."
+  );
 }
 
 /**
