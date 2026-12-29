@@ -5,6 +5,11 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import { createInitialStudentProfile } from "@/data/mockStudentProfile";
 import {
+  AcademicsServiceError,
+  loadAcademicRecords,
+  syncAcademicRecords,
+} from "@/lib/academicsService";
+import {
   AttributesServiceError,
   loadStudentAttributes,
   syncStudentAttributes,
@@ -118,11 +123,15 @@ export default function StudentProfileWorkspace({
       const { profile } = await loadStudentProfile();
       if (profile) {
         setProfileExists(true);
-        const attributes = await loadStudentAttributes();
+        const [attributes, acad] = await Promise.all([
+          loadStudentAttributes(),
+          loadAcademicRecords(),
+        ]);
         setDraft((prev) => {
           const merged = ensureVisibleRows({
             ...applyProfileResponseToState(prev, profile),
             attributes,
+            acad,
           });
           setSavedSnapshot(JSON.stringify(merged));
           return merged;
@@ -144,7 +153,8 @@ export default function StudentProfileWorkspace({
     } catch (err) {
       if (
         (err instanceof ProfileServiceError ||
-          err instanceof AttributesServiceError) &&
+          err instanceof AttributesServiceError ||
+          err instanceof AcademicsServiceError) &&
         err.code === "SESSION_EXPIRED"
       ) {
         await signOut();
@@ -409,11 +419,18 @@ export default function StudentProfileWorkspace({
         next: prepared.attributes,
       });
 
+      const acadSync = await syncAcademicRecords({
+        visibleKeys: getVisibleAcademicKeys(prepared.level),
+        previous: previousSaved.acad,
+        next: prepared.acad,
+      });
+
       const nextState: StudentProfileState = ensureVisibleRows({
         ...(result.profile
           ? applyProfileResponseToState(prepared, result.profile)
           : prepared),
         attributes: attrSync.attributes,
+        acad: acadSync.sections,
       });
 
       const hasAttrChanges =
@@ -426,14 +443,20 @@ export default function StudentProfileWorkspace({
       setStatusMessage(
         result.created
           ? "✓ Profile created and saved"
-          : result.updated || hasAttrChanges
-            ? "✓ Profile and attributes saved"
-            : "✓ Saved for this session"
+          : result.updated || hasAttrChanges || acadSync.mutated
+            ? "✓ Profile, attributes, and academics saved"
+            : "✓ No server changes needed"
       );
     } catch (err) {
+      if (err instanceof AcademicsServiceError && err.partialSections) {
+        setDraft((prev) =>
+          ensureVisibleRows({ ...prev, acad: err.partialSections! })
+        );
+      }
       if (
         (err instanceof ProfileServiceError ||
-          err instanceof AttributesServiceError) &&
+          err instanceof AttributesServiceError ||
+          err instanceof AcademicsServiceError) &&
         err.code === "SESSION_EXPIRED"
       ) {
         await signOut();
