@@ -1,7 +1,16 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/contexts/AuthContext";
 import { createInitialStudentProfile } from "@/data/mockStudentProfile";
+import {
+  applyProfileResponseToState,
+  extractSignupFullName,
+  loadStudentProfile,
+  ProfileServiceError,
+  saveStudentProfile,
+} from "@/lib/profileService";
 import {
   ACADEMIC_SECTION_META,
   ATTRIBUTE_ORDER,
@@ -67,6 +76,9 @@ export default function StudentProfileWorkspace({
   initialStudentName,
   initialProfile,
 }: StudentProfileWorkspaceProps) {
+  const router = useRouter();
+  const { status: authStatus, user, refreshAuthMe, signOut } = useAuth();
+
   const [draft, setDraft] = useState<StudentProfileState>(() => {
     const seededFullName =
       initialProfile?.fullName ??
@@ -79,6 +91,11 @@ export default function StudentProfileWorkspace({
   const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
     JSON.stringify(draft)
   );
+  const [profileExists, setProfileExists] = useState(false);
+  const [isLoadingProfile, setIsLoadingProfile] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
   const [completionStatusErrors, setCompletionStatusErrors] = useState<
     Partial<Record<AcademicSectionKey, string>>
@@ -87,6 +104,55 @@ export default function StudentProfileWorkspace({
     Partial<Record<AcademicSectionKey, string | null>>
   >({});
   const [resetKey, setResetKey] = useState(0);
+  const hasLoadedRef = useRef(false);
+
+  const fetchPersistedProfile = useCallback(async () => {
+    setIsLoadingProfile(true);
+    setLoadError("");
+    try {
+      const { profile } = await loadStudentProfile();
+      if (profile) {
+        setProfileExists(true);
+        setDraft((prev) => {
+          const merged = ensureVisibleRows(applyProfileResponseToState(prev, profile));
+          setSavedSnapshot(JSON.stringify(merged));
+          return merged;
+        });
+      } else {
+        setProfileExists(false);
+        const signupName = extractSignupFullName(
+          user?.user_metadata as Record<string, unknown> | undefined
+        );
+        if (signupName) {
+          setDraft((prev) => {
+            if (prev.fullName?.trim()) return prev;
+            const seeded = { ...prev, fullName: signupName };
+            setSavedSnapshot(JSON.stringify(seeded));
+            return seeded;
+          });
+        }
+      }
+    } catch (err) {
+      if (err instanceof ProfileServiceError && err.code === "SESSION_EXPIRED") {
+        await signOut();
+        router.replace("/login?next=/profile");
+        return;
+      }
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load your profile. Please try again."
+      );
+    } finally {
+      setIsLoadingProfile(false);
+    }
+  }, [router, signOut, user]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || hasLoadedRef.current) return;
+    hasLoadedRef.current = true;
+    void fetchPersistedProfile();
+  }, [authStatus, fetchPersistedProfile]);
 
   const visibleCompletionStatusErrors = useMemo(() => {
     const active: Partial<Record<AcademicSectionKey, string>> = {};
@@ -235,7 +301,10 @@ export default function StudentProfileWorkspace({
     }));
   }
 
-  function handleSave() {
+  async function handleSave() {
+    if (isSaving || isLoadingProfile) return;
+    setSaveError("");
+
     if (!(draft.fullName ?? "").trim()) {
       setStatusMessage("Please enter your full name before saving.");
       window.setTimeout(() => {
@@ -244,6 +313,13 @@ export default function StudentProfileWorkspace({
         ) as HTMLInputElement | null;
         fullNameInput?.focus();
       }, 0);
+      return;
+    }
+
+    if (draft.level !== "10th" && draft.level !== "12th") {
+      setStatusMessage(
+        "Please select your current education level (Class 10 or Class 12) before saving."
+      );
       return;
     }
 
@@ -299,10 +375,50 @@ export default function StudentProfileWorkspace({
       (row) => !isSubjectRowBlank(row)
     );
     const prepared = ensureVisibleRows(cleaned);
+    const previousSaved = JSON.parse(savedSnapshot) as StudentProfileState;
 
-    setDraft(prepared);
-    setSavedSnapshot(JSON.stringify(prepared));
-    setStatusMessage("✓ Saved for this session");
+    setIsSaving(true);
+    setStatusMessage("Saving profile...");
+    try {
+      const result = await saveStudentProfile({
+        exists: profileExists,
+        previous: previousSaved,
+        next: prepared,
+      });
+
+      const nextState = result.profile
+        ? ensureVisibleRows(applyProfileResponseToState(prepared, result.profile))
+        : prepared;
+
+      if (result.created || result.profile) {
+        setProfileExists(true);
+        void refreshAuthMe();
+      }
+
+      setDraft(nextState);
+      setSavedSnapshot(JSON.stringify(nextState));
+      setStatusMessage(
+        result.created
+          ? "✓ Profile created and saved"
+          : result.updated
+            ? "✓ Profile saved"
+            : "✓ Saved for this session"
+      );
+    } catch (err) {
+      if (err instanceof ProfileServiceError && err.code === "SESSION_EXPIRED") {
+        await signOut();
+        router.replace("/login?next=/profile");
+        return;
+      }
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Unable to save your profile. Please try again.";
+      setSaveError(message);
+      setStatusMessage("");
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   function handleDiscard() {
@@ -322,6 +438,39 @@ export default function StudentProfileWorkspace({
           studentName={draft.fullName?.trim() ? draft.fullName : initialStudentName}
           completedCount={completedCount}
         />
+
+        {isLoadingProfile && (
+          <p className="profile-done" role="status" aria-live="polite">
+            Loading your saved profile...
+          </p>
+        )}
+
+        {loadError && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: "1rem",
+              padding: "0.75rem 1rem",
+              borderRadius: "10px",
+              background: "#fff1f2",
+              border: "1px solid #fecdd3",
+              color: "#9f1239",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "0.75rem",
+            }}
+          >
+            <span>{loadError}</span>
+            <button
+              type="button"
+              className="profile-btn-plain"
+              onClick={() => void fetchPersistedProfile()}
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         <div>
           <BasicInfoSection
@@ -360,12 +509,14 @@ export default function StudentProfileWorkspace({
 
       <div className="profile-bar">
         <span id="profile-st" role="status">
-          {statusMessage || (isDirty ? "Unsaved changes" : "No changes yet")}
+          {saveError ||
+            statusMessage ||
+            (isDirty ? "Unsaved changes" : "No changes yet")}
         </span>
         <button
           type="button"
           className="profile-btn-plain"
-          disabled={!isDirty}
+          disabled={!isDirty || isSaving}
           onClick={handleDiscard}
         >
           Discard
@@ -373,10 +524,10 @@ export default function StudentProfileWorkspace({
         <button
           type="button"
           className="profile-btn-plain profile-btn-save"
-          disabled={!isDirty}
-          onClick={handleSave}
+          disabled={!isDirty || isSaving || isLoadingProfile}
+          onClick={() => void handleSave()}
         >
-          Save profile
+          {isSaving ? "Saving..." : "Save profile"}
         </button>
       </div>
     </div>
