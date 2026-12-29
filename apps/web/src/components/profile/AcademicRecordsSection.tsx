@@ -4,6 +4,7 @@ import {
   getVisibleAcademicKeys,
   type AcademicSectionData,
   type AcademicSectionKey,
+  type CompletionStatus,
   type EducationLevel,
 } from "@/types/profile";
 import AcademicRecordCard from "./AcademicRecordCard";
@@ -11,8 +12,13 @@ import AcademicRecordCard from "./AcademicRecordCard";
 interface AcademicRecordsSectionProps {
   level: EducationLevel;
   acad: Record<AcademicSectionKey, AcademicSectionData>;
+  completionStatusErrors?: Partial<Record<AcademicSectionKey, string>>;
   focusTargets: Partial<Record<AcademicSectionKey, string | null>>;
   onFocusHandled: (sectionKey: AcademicSectionKey) => void;
+  onChangeCompletionStatus: (
+    sectionKey: AcademicSectionKey,
+    status: CompletionStatus
+  ) => void;
   onChangeRow: (
     sectionKey: AcademicSectionKey,
     rowId: string,
@@ -26,8 +32,10 @@ interface AcademicRecordsSectionProps {
 export default function AcademicRecordsSection({
   level,
   acad,
+  completionStatusErrors,
   focusTargets,
   onFocusHandled,
+  onChangeCompletionStatus,
   onChangeRow,
   onAddRow,
   onRemoveRow,
@@ -81,9 +89,15 @@ export default function AcademicRecordsSection({
                 key={key}
                 sectionKey={key}
                 showRoleBadge={showRoleBadge}
+                completionStatus={acad[key].completionStatus}
+                completionStatusError={completionStatusErrors?.[key]}
+                serverOverallPercentage={acad[key].serverOverallPercentage}
                 rows={acad[key].rows}
                 focusRowId={focusTargets[key] ?? null}
                 onFocusHandled={() => onFocusHandled(key)}
+                onChangeCompletionStatus={(status) =>
+                  onChangeCompletionStatus(key, status)
+                }
                 onChangeRow={(rowId, field, value) =>
                   onChangeRow(key, rowId, field, value)
                 }

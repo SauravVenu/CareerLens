@@ -233,6 +233,7 @@ export default function StudentAttributesSection({
                       type="text"
                       className="profile-control"
                       aria-label="Entry"
+                      maxLength={120}
                       value={entry.label}
                       onChange={(event) =>
                         handleEditField(entry.id, "label", event.target.value)
@@ -242,6 +243,7 @@ export default function StudentAttributesSection({
                       type="text"
                       className="profile-control"
                       aria-label="Note"
+                      maxLength={1000}
                       placeholder="Note (optional)"
                       value={entry.notes}
                       onChange={(event) =>
@@ -304,6 +306,7 @@ export default function StudentAttributesSection({
                 type="text"
                 className="profile-control"
                 autoComplete="off"
+                maxLength={120}
                 placeholder={meta.placeholder}
                 value={currentPending.label}
                 onChange={(event) => handlePendingChange("label", event.target.value)}
@@ -319,6 +322,7 @@ export default function StudentAttributesSection({
                 type="text"
                 className="profile-control"
                 autoComplete="off"
+                maxLength={1000}
                 placeholder="Optional context or example"
                 value={currentPending.notes}
                 onChange={(event) => handlePendingChange("notes", event.target.value)}
