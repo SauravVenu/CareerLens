@@ -2,18 +2,29 @@
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  AuthServiceError,
+  fetchAuthMe,
+  resendSignupOtp,
+  resolvePostAuthRoute,
+  verifyEmailOtp,
+} from "@/lib/authService";
 
 const RESEND_COOLDOWN = 30;
 const OTP_PATTERN = /^\d{6}$/;
 
 export default function VerifyEmailForm() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const email = searchParams.get("email")?.trim() ?? "";
 
   const [otp, setOtp] = useState("");
   const [error, setError] = useState("");
+  const [submitError, setSubmitError] = useState("");
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [isResending, setIsResending] = useState(false);
   const [verifyMessage, setVerifyMessage] = useState("");
   const [resendMessage, setResendMessage] = useState("");
   const [secondsLeft, setSecondsLeft] = useState(RESEND_COOLDOWN);
@@ -34,6 +45,7 @@ export default function VerifyEmailForm() {
 
     if (verifyMessage) setVerifyMessage("");
     if (resendMessage) setResendMessage("");
+    if (submitError) setSubmitError("");
     if (error && OTP_PATTERN.test(digitsOnly)) {
       setError("");
     }
@@ -50,11 +62,12 @@ export default function VerifyEmailForm() {
     }
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setHasSubmitted(true);
     setVerifyMessage("");
     setResendMessage("");
+    setSubmitError("");
 
     if (!OTP_PATTERN.test(otp)) {
       setError("Please enter all 6 digits of the verification code.");
@@ -63,19 +76,48 @@ export default function VerifyEmailForm() {
     }
 
     setError("");
-    setVerifyMessage(
-      "Verification code format accepted. Full account activation will be enabled once email verification goes live."
-    );
+    setIsVerifying(true);
+    try {
+      await verifyEmailOtp({ email, token: otp });
+      setVerifyMessage("Email verified! Setting up your account...");
+      try {
+        const authMe = await fetchAuthMe();
+        router.replace(resolvePostAuthRoute(authMe));
+      } catch {
+        router.replace("/profile?onboarding=1");
+      }
+    } catch (err) {
+      if (err instanceof AuthServiceError) {
+        setSubmitError(err.message);
+      } else {
+        setSubmitError("Unable to verify this code. Please try again.");
+      }
+    } finally {
+      setIsVerifying(false);
+    }
   }
 
-  function handleResend() {
-    if (secondsLeft > 0) return;
-    setSecondsLeft(RESEND_COOLDOWN);
+  async function handleResend() {
+    if (secondsLeft > 0 || isResending) return;
     setVerifyMessage("");
-    setResendMessage(
-      "Resend request noted. You can request another code in 30 seconds."
-    );
-    otpRef.current?.focus();
+    setResendMessage("");
+    setSubmitError("");
+    setIsResending(true);
+
+    try {
+      await resendSignupOtp(email);
+      setSecondsLeft(RESEND_COOLDOWN);
+      setResendMessage("A new 6-digit verification code has been sent to your email.");
+      otpRef.current?.focus();
+    } catch (err) {
+      if (err instanceof AuthServiceError) {
+        setSubmitError(err.message);
+      } else {
+        setSubmitError("Unable to resend the verification code. Please try again.");
+      }
+    } finally {
+      setIsResending(false);
+    }
   }
 
   return (
@@ -141,6 +183,12 @@ export default function VerifyEmailForm() {
           )}
         </div>
 
+        {submitError && (
+          <p className="auth-feedback auth-error" role="alert">
+            {submitError}
+          </p>
+        )}
+
         {hasSubmitted && error && (
           <p className="auth-feedback auth-error" role="alert">
             Please enter a complete 6-digit numeric code to continue.
@@ -153,8 +201,13 @@ export default function VerifyEmailForm() {
           </p>
         )}
 
-        <button type="submit" className="btn btn-primary auth-submit">
-          Verify email <span aria-hidden="true">&rarr;</span>
+        <button
+          type="submit"
+          className="btn btn-primary auth-submit"
+          disabled={isVerifying}
+        >
+          {isVerifying ? "Verifying..." : "Verify email"}{" "}
+          <span aria-hidden="true">&rarr;</span>
         </button>
       </form>
 
@@ -163,10 +216,14 @@ export default function VerifyEmailForm() {
         <button
           type="button"
           className="auth-resend-btn"
-          disabled={secondsLeft > 0}
+          disabled={secondsLeft > 0 || isResending}
           onClick={handleResend}
         >
-          {secondsLeft > 0 ? `Resend code in ${secondsLeft}s` : "Resend code"}
+          {isResending
+            ? "Sending..."
+            : secondsLeft > 0
+              ? `Resend code in ${secondsLeft}s`
+              : "Resend code"}
         </button>
       </div>
 

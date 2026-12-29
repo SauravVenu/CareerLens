@@ -3,6 +3,12 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import {
+  AuthServiceError,
+  fetchAuthMe,
+  resolvePostAuthRoute,
+  signUpWithEmail,
+} from "@/lib/authService";
 import GoogleAuthButton from "./GoogleAuthButton";
 
 type FieldName = "fullName" | "email" | "password" | "confirmPassword";
@@ -68,6 +74,8 @@ export default function SignupForm() {
   });
   const [errors, setErrors] = useState<FieldErrors>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [googleNotice, setGoogleNotice] = useState("");
@@ -93,6 +101,7 @@ export default function SignupForm() {
         [field]: event.target.value,
       };
       setValues(nextValues);
+      if (submitError) setSubmitError("");
       if (googleNotice) setGoogleNotice("");
 
       if (errors[field] || (field === "password" && errors.confirmPassword)) {
@@ -131,8 +140,9 @@ export default function SignupForm() {
     };
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setSubmitError("");
     setGoogleNotice("");
     setHasSubmitted(true);
 
@@ -150,8 +160,36 @@ export default function SignupForm() {
     }
 
     setErrors({});
+    setIsSubmitting(true);
     const trimmedEmail = values.email.trim();
-    router.push(`/verify-email?email=${encodeURIComponent(trimmedEmail)}`);
+
+    try {
+      const result = await signUpWithEmail({
+        email: trimmedEmail,
+        password: values.password,
+        fullName: values.fullName.trim(),
+      });
+
+      if (result.needsEmailVerification) {
+        router.push(`/verify-email?email=${encodeURIComponent(result.email)}`);
+        return;
+      }
+
+      try {
+        const authMe = await fetchAuthMe();
+        router.replace(resolvePostAuthRoute(authMe));
+      } catch {
+        router.replace("/profile?onboarding=1");
+      }
+    } catch (err) {
+      if (err instanceof AuthServiceError) {
+        setSubmitError(err.message);
+      } else {
+        setSubmitError("Unable to create your account right now. Please try again.");
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   function handleGoogleClick() {
@@ -315,14 +353,25 @@ export default function SignupForm() {
           )}
         </div>
 
+        {submitError && (
+          <p className="auth-feedback auth-error" role="alert">
+            {submitError}
+          </p>
+        )}
+
         {hasSubmitted && hasErrors && (
           <p className="auth-feedback auth-error" role="alert">
             Please fix the highlighted fields above to continue.
           </p>
         )}
 
-        <button type="submit" className="btn btn-primary auth-submit">
-          Create account <span aria-hidden="true">&rarr;</span>
+        <button
+          type="submit"
+          className="btn btn-primary auth-submit"
+          disabled={isSubmitting}
+        >
+          {isSubmitting ? "Creating account..." : "Create account"}{" "}
+          <span aria-hidden="true">&rarr;</span>
         </button>
       </form>
 

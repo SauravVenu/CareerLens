@@ -2,6 +2,7 @@
 
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import Link from "next/link";
+import { AuthServiceError, requestPasswordReset } from "@/lib/authService";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -18,7 +19,9 @@ function validateEmail(email: string): string | undefined {
 export default function ForgotPasswordForm() {
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
+  const [submitError, setSubmitError] = useState("");
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedEmail, setSubmittedEmail] = useState("");
 
   const emailRef = useRef<HTMLInputElement | null>(null);
@@ -26,6 +29,7 @@ export default function ForgotPasswordForm() {
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
     const nextEmail = event.target.value;
     setEmail(nextEmail);
+    if (submitError) setSubmitError("");
     if (error) {
       setError(validateEmail(nextEmail) ?? "");
     }
@@ -38,9 +42,10 @@ export default function ForgotPasswordForm() {
     setError(validateEmail(email) ?? "");
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setHasSubmitted(true);
+    setSubmitError("");
 
     const validationError = validateEmail(email);
     if (validationError) {
@@ -50,7 +55,25 @@ export default function ForgotPasswordForm() {
     }
 
     setError("");
-    setSubmittedEmail(email.trim());
+    setIsSubmitting(true);
+    const trimmedEmail = email.trim();
+    const redirectTo =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/auth/callback?next=/reset-password`
+        : "/auth/callback?next=/reset-password";
+
+    try {
+      await requestPasswordReset(trimmedEmail, redirectTo);
+      setSubmittedEmail(trimmedEmail);
+    } catch (err) {
+      if (err instanceof AuthServiceError) {
+        setSubmitError(err.message);
+      } else {
+        setSubmitError("Unable to send a reset link right now. Please try again.");
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   function handleResetView() {
@@ -75,7 +98,7 @@ export default function ForgotPasswordForm() {
       {submittedEmail ? (
         <div className="auth-confirm-box" role="status" aria-live="polite">
           <p className="auth-feedback auth-success">
-            Reset request noted for <strong>{submittedEmail}</strong>. Password reset emails will be sent automatically once email delivery is enabled.
+            If an account exists for <strong>{submittedEmail}</strong>, a password reset link has been sent. Check your inbox and spam folder.
           </p>
           <div className="auth-confirm-actions">
             <Link href="/login" className="btn btn-primary auth-submit">
@@ -124,8 +147,19 @@ export default function ForgotPasswordForm() {
             )}
           </div>
 
-          <button type="submit" className="btn btn-primary auth-submit">
-            Send reset link <span aria-hidden="true">&rarr;</span>
+          {submitError && (
+            <p className="auth-feedback auth-error" role="alert">
+              {submitError}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            className="btn btn-primary auth-submit"
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? "Sending reset link..." : "Send reset link"}{" "}
+            <span aria-hidden="true">&rarr;</span>
           </button>
         </form>
       )}
