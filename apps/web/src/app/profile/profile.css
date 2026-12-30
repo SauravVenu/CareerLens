@@ -351,8 +351,8 @@
 }
 
 .profile-status-opt {
-  min-height: 36px;
-  padding: 0 12px;
+  min-height: 44px;
+  padding: 0 14px;
   font-size: 13px;
 }
 
@@ -422,7 +422,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 112px 112px 44px;
   gap: 10px;
-  align-items: center;
+  align-items: start;
   margin-top: 10px;
 }
 
@@ -446,6 +446,7 @@
 
 .profile-rm {
   width: 44px;
+  height: 48px;
   padding: 0;
   display: grid;
   place-items: center;
@@ -683,7 +684,7 @@
 .profile-chip {
   font-family: var(--font-dm-sans), 'DM Sans', system-ui, sans-serif;
   color: var(--ink);
-  min-height: 42px;
+  min-height: 44px;
   padding: 0 14px;
   border: 1.5px solid var(--ink);
   border-radius: 99px;
@@ -692,6 +693,95 @@
   font-weight: 600;
   cursor: pointer;
   transition: background-color 0.15s ease;
+}
+
+.profile-char-count {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--profile-m);
+  margin-top: 2px;
+}
+
+.profile-char-count.near-limit {
+  color: #8A4B08;
+  font-weight: 600;
+}
+
+.profile-state-card {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 40px 28px;
+}
+
+.profile-state-card h1 {
+  font-family: var(--font-plus-jakarta-sans), 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.profile-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.profile-state-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.profile-save-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  border: 1.5px solid #B3261E;
+  border-radius: 14px;
+  background-color: #FFE4E0;
+  color: #7A1812;
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.profile-btn-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.profile-spinner {
+  width: 24px;
+  height: 24px;
+  border: 3px solid var(--ink);
+  border-right-color: transparent;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
+  animation: profile-spin 0.7s linear infinite;
+}
+
+.profile-spinner-sm {
+  width: 15px;
+  height: 15px;
+  border-width: 2px;
+}
+
+@keyframes profile-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .profile-chip:hover {

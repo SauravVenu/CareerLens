@@ -1,10 +1,13 @@
 "use client";
 
 import {
+  useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type Ref,
 } from "react";
 import {
   ATTRIBUTE_META,
@@ -14,88 +17,170 @@ import {
   type StudentAttributeEntry,
 } from "@/types/profile";
 
+export interface StudentAttributesSectionHandle {
+  focusFirstUnfinishedEdit: () => boolean;
+}
+
 interface StudentAttributesSectionProps {
+  ref?: Ref<StudentAttributesSectionHandle>;
   attributes: Record<AttributeType, StudentAttributeEntry[]>;
   onChangeAttributes: (
     category: AttributeType,
     entries: StudentAttributeEntry[]
   ) => void;
+  onUnfinishedEditsChange?: (hasUnfinished: boolean) => void;
 }
+
+const MAX_ATTRIBUTE_LABEL_LENGTH = 120;
+const MAX_ATTRIBUTE_NOTES_LENGTH = 1000;
 
 interface PendingInput {
   label: string;
   notes: string;
 }
 
+interface EditSession {
+  entryId: string;
+  draft: PendingInput;
+  error: string;
+}
+
 function normalizeLabel(value: string): string {
   return value.trim().toLowerCase();
 }
 
+function getActiveEditForCategory(
+  editSessions: Partial<Record<AttributeType, EditSession>>,
+  attributes: Record<AttributeType, StudentAttributeEntry[]>,
+  category: AttributeType
+): EditSession | undefined {
+  const session = editSessions[category];
+  if (!session) return undefined;
+  return attributes[category].some((entry) => entry.id === session.entryId)
+    ? session
+    : undefined;
+}
+
 export default function StudentAttributesSection({
+  ref,
   attributes,
   onChangeAttributes,
+  onUnfinishedEditsChange,
 }: StudentAttributesSectionProps) {
   const [activeTab, setActiveTab] = useState<AttributeType>("strength");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState<PendingInput | null>(null);
+  const [editSessions, setEditSessions] = useState<
+    Partial<Record<AttributeType, EditSession>>
+  >({});
   const [addError, setAddError] = useState("");
-  const [editError, setEditError] = useState("");
   const [pending, setPending] = useState<Partial<Record<AttributeType, PendingInput>>>({});
 
   const tabRefs = useRef<Partial<Record<AttributeType, HTMLButtonElement | null>>>({});
   const labelInputRef = useRef<HTMLInputElement | null>(null);
+  const editLabelInputRef = useRef<HTMLInputElement | null>(null);
 
   const meta = ATTRIBUTE_META[activeTab];
   const entries = attributes[activeTab];
   const currentPending = pending[activeTab] ?? { label: "", notes: "" };
+  const activeEdit = getActiveEditForCategory(editSessions, attributes, activeTab);
+  const hasUnfinishedEdits = ATTRIBUTE_ORDER.some((category) =>
+    Boolean(getActiveEditForCategory(editSessions, attributes, category))
+  );
+
+  useEffect(() => {
+    onUnfinishedEditsChange?.(hasUnfinishedEdits);
+  }, [hasUnfinishedEdits, onUnfinishedEditsChange]);
+
+  useImperativeHandle(ref, () => ({
+    focusFirstUnfinishedEdit() {
+      const firstCategory = ATTRIBUTE_ORDER.find((category) =>
+        Boolean(getActiveEditForCategory(editSessions, attributes, category))
+      );
+      if (!firstCategory) return false;
+      setEditSessions((prev) => {
+        const current = prev[firstCategory];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [firstCategory]: {
+            ...current,
+            error:
+              current.error ||
+              "Click Done to save this edit or Cancel to discard it before saving your profile.",
+          },
+        };
+      });
+      if (activeTab !== firstCategory) {
+        setAddError("");
+        setActiveTab(firstCategory);
+      }
+      window.setTimeout(() => {
+        editLabelInputRef.current?.focus();
+      }, 0);
+      return true;
+    },
+  }));
+
+  function setEditErrorForCategory(category: AttributeType, error: string) {
+    setEditSessions((prev) => {
+      const current = prev[category];
+      if (!current) return prev;
+      return {
+        ...prev,
+        [category]: {
+          ...current,
+          error,
+        },
+      };
+    });
+  }
+
+  function clearEditSession(category: AttributeType) {
+    setEditSessions((prev) => {
+      if (!prev[category]) return prev;
+      const next = { ...prev };
+      delete next[category];
+      return next;
+    });
+  }
 
   function tryCommitActiveEdit(category: AttributeType): boolean {
-    if (!editingId || !editDraft) return true;
+    const session = editSessions[category];
+    if (!session) return true;
     const list = attributes[category];
-    const trimmedLabel = editDraft.label.trim();
+    const trimmedLabel = session.draft.label.trim();
     if (!trimmedLabel) {
-      setEditError("Enter a label, or cancel/remove this entry.");
+      setEditErrorForCategory(
+        category,
+        "Enter a label, or click Cancel to discard your edit."
+      );
+      editLabelInputRef.current?.focus();
       return false;
     }
     const normalized = normalizeLabel(trimmedLabel);
     const hasDuplicate = list.some(
-      (item) => item.id !== editingId && normalizeLabel(item.label) === normalized
+      (item) => item.id !== session.entryId && normalizeLabel(item.label) === normalized
     );
     if (hasDuplicate) {
-      setEditError(
+      setEditErrorForCategory(
+        category,
         `"${trimmedLabel}" is already in your ${ATTRIBUTE_META[category].title.toLowerCase()}.`
       );
+      editLabelInputRef.current?.focus();
       return false;
     }
     onChangeAttributes(
       category,
       list.map((entry) =>
-        entry.id === editingId
-          ? { ...entry, label: trimmedLabel, notes: editDraft.notes.trim() }
+        entry.id === session.entryId
+          ? { ...entry, label: trimmedLabel, notes: session.draft.notes.trim() }
           : entry
       )
     );
-    setEditingId(null);
-    setEditDraft(null);
-    setEditError("");
+    clearEditSession(category);
     return true;
   }
 
-  function clearEditState() {
-    setEditingId(null);
-    setEditDraft(null);
-    setEditError("");
-  }
-
   function handleSelectTab(nextTab: AttributeType) {
-    if (editingId && editDraft) {
-      const committed = tryCommitActiveEdit(activeTab);
-      if (!committed) {
-        clearEditState();
-      }
-    } else {
-      clearEditState();
-    }
     setAddError("");
     setActiveTab(nextTab);
   }
@@ -167,22 +252,45 @@ export default function StudentAttributesSection({
       addEntry(activeTab, suggestion);
     } else {
       const targetId = entries[existsIndex].id;
+      if (activeEdit && targetId === activeEdit.entryId) {
+        setEditErrorForCategory(
+          activeTab,
+          "Save (Done) or Cancel your current edit before removing this entry."
+        );
+        editLabelInputRef.current?.focus();
+        return;
+      }
       onChangeAttributes(
         activeTab,
         entries.filter((entry) => entry.id !== targetId)
       );
-      if (editingId && targetId === editingId) {
-        clearEditState();
-      }
     }
   }
 
   function handleStartEdit(entryId: string) {
+    if (activeEdit) {
+      if (activeEdit.entryId !== entryId) {
+        setEditErrorForCategory(
+          activeTab,
+          "Save (Done) or Cancel your current edit before editing another entry."
+        );
+      }
+      editLabelInputRef.current?.focus();
+      return;
+    }
     const target = entries.find((entry) => entry.id === entryId);
     if (!target) return;
-    setEditingId(entryId);
-    setEditDraft({ label: target.label, notes: target.notes });
-    setEditError("");
+    setEditSessions((prev) => ({
+      ...prev,
+      [activeTab]: {
+        entryId,
+        draft: { label: target.label, notes: target.notes },
+        error: "",
+      },
+    }));
+    window.setTimeout(() => {
+      editLabelInputRef.current?.focus();
+    }, 0);
   }
 
   function handleFinishEdit() {
@@ -190,14 +298,25 @@ export default function StudentAttributesSection({
   }
 
   function handleCancelEdit() {
-    clearEditState();
+    clearEditSession(activeTab);
   }
 
   function handleEditDraftChange(field: "label" | "notes", value: string) {
-    setEditError("");
-    setEditDraft((prev) =>
-      prev ? { ...prev, [field]: value } : { label: "", notes: "", [field]: value }
-    );
+    setEditSessions((prev) => {
+      const current = prev[activeTab];
+      if (!current) return prev;
+      return {
+        ...prev,
+        [activeTab]: {
+          ...current,
+          draft: {
+            ...current.draft,
+            [field]: value,
+          },
+          error: "",
+        },
+      };
+    });
   }
 
   function handleEditKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -211,8 +330,8 @@ export default function StudentAttributesSection({
   }
 
   function handleRemoveEntry(entryId: string) {
-    if (editingId === entryId) {
-      clearEditState();
+    if (activeEdit && activeEdit.entryId === entryId) {
+      clearEditSession(activeTab);
     }
     setAddError("");
     onChangeAttributes(
@@ -299,45 +418,80 @@ export default function StudentAttributesSection({
         {entries.length > 0 ? (
           <ul className="profile-skills-rows">
             {entries.map((entry) =>
-              entry.id === editingId && editDraft ? (
+              activeEdit && entry.id === activeEdit.entryId ? (
                 <li key={entry.id}>
                   <div className="profile-skills-fields">
                     <input
+                      ref={editLabelInputRef}
                       type="text"
                       className="profile-control"
                       aria-label="Entry"
-                      aria-invalid={Boolean(editError) || undefined}
+                      aria-invalid={Boolean(activeEdit.error) || undefined}
                       aria-describedby={
-                        editError ? `edit-err-${activeTab}-${entry.id}` : undefined
+                        [
+                          activeEdit.error
+                            ? `edit-err-${activeTab}-${entry.id}`
+                            : "",
+                          `edit-label-count-${activeTab}-${entry.id}`,
+                        ]
+                          .filter(Boolean)
+                          .join(" ")
                       }
-                      maxLength={120}
-                      value={editDraft.label}
+                      maxLength={MAX_ATTRIBUTE_LABEL_LENGTH}
+                      value={activeEdit.draft.label}
                       onChange={(event) =>
                         handleEditDraftChange("label", event.target.value)
                       }
                       onKeyDown={handleEditKeyDown}
                     />
-                    {editError && (
+                    <small
+                      id={`edit-label-count-${activeTab}-${entry.id}`}
+                      className={
+                        activeEdit.draft.label.length >= 110
+                          ? "profile-char-count near-limit"
+                          : "profile-char-count"
+                      }
+                      aria-live={
+                        activeEdit.draft.label.length >= 110 ? "polite" : "off"
+                      }
+                    >
+                      {activeEdit.draft.label.length} / {MAX_ATTRIBUTE_LABEL_LENGTH}
+                    </small>
+                    {activeEdit.error && (
                       <p
                         id={`edit-err-${activeTab}-${entry.id}`}
                         className="profile-status-err"
                         role="alert"
                       >
-                        {editError}
+                        {activeEdit.error}
                       </p>
                     )}
                     <input
                       type="text"
                       className="profile-control"
                       aria-label="Note"
-                      maxLength={1000}
+                      aria-describedby={`edit-notes-count-${activeTab}-${entry.id}`}
+                      maxLength={MAX_ATTRIBUTE_NOTES_LENGTH}
                       placeholder="Note (optional)"
-                      value={editDraft.notes}
+                      value={activeEdit.draft.notes}
                       onChange={(event) =>
                         handleEditDraftChange("notes", event.target.value)
                       }
                       onKeyDown={handleEditKeyDown}
                     />
+                    <small
+                      id={`edit-notes-count-${activeTab}-${entry.id}`}
+                      className={
+                        activeEdit.draft.notes.length >= 900
+                          ? "profile-char-count near-limit"
+                          : "profile-char-count"
+                      }
+                      aria-live={
+                        activeEdit.draft.notes.length >= 900 ? "polite" : "off"
+                      }
+                    >
+                      {activeEdit.draft.notes.length.toLocaleString()} / {MAX_ATTRIBUTE_NOTES_LENGTH.toLocaleString()}
+                    </small>
                   </div>
                   <div className="profile-skills-edit-actions">
                     <button
@@ -403,14 +557,32 @@ export default function StudentAttributesSection({
                 type="text"
                 className="profile-control"
                 autoComplete="off"
-                maxLength={120}
+                maxLength={MAX_ATTRIBUTE_LABEL_LENGTH}
                 placeholder={meta.placeholder}
                 aria-invalid={Boolean(addError) || undefined}
-                aria-describedby={addError ? `add-err-${activeTab}` : undefined}
+                aria-describedby={
+                  [
+                    addError ? `add-err-${activeTab}` : "",
+                    `add-label-count-${activeTab}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
+                }
                 value={currentPending.label}
                 onChange={(event) => handlePendingChange("label", event.target.value)}
                 onKeyDown={handleInputKeyDown}
               />
+              <small
+                id={`add-label-count-${activeTab}`}
+                className={
+                  currentPending.label.length >= 110
+                    ? "profile-char-count near-limit"
+                    : "profile-char-count"
+                }
+                aria-live={currentPending.label.length >= 110 ? "polite" : "off"}
+              >
+                {currentPending.label.length} / {MAX_ATTRIBUTE_LABEL_LENGTH}
+              </small>
               {addError && (
                 <span
                   id={`add-err-${activeTab}`}
@@ -430,12 +602,24 @@ export default function StudentAttributesSection({
                 type="text"
                 className="profile-control"
                 autoComplete="off"
-                maxLength={1000}
+                maxLength={MAX_ATTRIBUTE_NOTES_LENGTH}
+                aria-describedby={`add-notes-count-${activeTab}`}
                 placeholder="Optional context or example"
                 value={currentPending.notes}
                 onChange={(event) => handlePendingChange("notes", event.target.value)}
                 onKeyDown={handleInputKeyDown}
               />
+              <small
+                id={`add-notes-count-${activeTab}`}
+                className={
+                  currentPending.notes.length >= 900
+                    ? "profile-char-count near-limit"
+                    : "profile-char-count"
+                }
+                aria-live={currentPending.notes.length >= 900 ? "polite" : "off"}
+              >
+                {currentPending.notes.length.toLocaleString()} / {MAX_ATTRIBUTE_NOTES_LENGTH.toLocaleString()}
+              </small>
             </label>
           </div>
           <button

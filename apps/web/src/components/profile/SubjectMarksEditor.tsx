@@ -10,6 +10,8 @@ import {
   type SubjectRow,
 } from "@/types/profile";
 
+const MAX_SUBJECT_NAME_LENGTH = 120;
+
 interface SubjectMarksEditorProps {
   sectionKey: AcademicSectionKey;
   rows: SubjectRow[];
@@ -66,7 +68,11 @@ export default function SubjectMarksEditor({
             const trimmedName = row.subjectName.trim();
             const errId = `subj-err-${sectionKey}-${row.id}`;
             const noteId = `subj-note-${sectionKey}-${row.id}`;
-            const nameDescribedBy = isNameInvalid ? errId : undefined;
+            const nameCountId = `subj-name-count-${sectionKey}-${row.id}`;
+            const isNameNearLimit = row.subjectName.length >= 110;
+            const nameDescribedBy = [isNameInvalid ? errId : "", nameCountId]
+              .filter(Boolean)
+              .join(" ");
             const obtainedDescribedBy =
               [isObtainedInvalid ? errId : "", partial ? noteId : ""]
                 .filter(Boolean)
@@ -91,7 +97,7 @@ export default function SubjectMarksEditor({
                     }}
                     type="text"
                     className="profile-control"
-                    maxLength={120}
+                    maxLength={MAX_SUBJECT_NAME_LENGTH}
                     autoComplete="off"
                     placeholder="e.g. Mathematics"
                     aria-label={`Subject name, subject ${index + 1}`}
@@ -102,6 +108,17 @@ export default function SubjectMarksEditor({
                       onChangeRow(row.id, "subjectName", event.target.value)
                     }
                   />
+                  <small
+                    id={nameCountId}
+                    className={
+                      isNameNearLimit
+                        ? "profile-char-count near-limit"
+                        : "profile-char-count"
+                    }
+                    aria-live={isNameNearLimit ? "polite" : "off"}
+                  >
+                    {row.subjectName.length} / {MAX_SUBJECT_NAME_LENGTH}
+                  </small>
                 </label>
 
                 <label className="profile-label profile-subj-field">

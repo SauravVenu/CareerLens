@@ -7,7 +7,23 @@ import { useSearchParams } from "next/navigation";
 const RESEND_COOLDOWN = 30;
 const OTP_PATTERN = /^\d{6}$/;
 
-export default function VerifyEmailForm() {
+export interface VerifyEmailFormProps {
+  /** Optional verifying state slot for future auth integration. */
+  isSubmitting?: boolean;
+  /** Optional resending state slot for future auth integration. */
+  isResending?: boolean;
+  /** Optional server error banner slot for future auth integration. */
+  serverError?: string | null;
+  /** Optional status message slot for future auth integration. */
+  statusNotice?: string | null;
+}
+
+export default function VerifyEmailForm({
+  isSubmitting = false,
+  isResending = false,
+  serverError = null,
+  statusNotice = null,
+}: VerifyEmailFormProps) {
   const searchParams = useSearchParams();
   const email = searchParams.get("email")?.trim() ?? "";
 
@@ -19,6 +35,7 @@ export default function VerifyEmailForm() {
   const [secondsLeft, setSecondsLeft] = useState(RESEND_COOLDOWN);
 
   const otpRef = useRef<HTMLInputElement | null>(null);
+  const isBusy = isSubmitting || isResending;
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
@@ -52,6 +69,7 @@ export default function VerifyEmailForm() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isBusy) return;
     setHasSubmitted(true);
     setVerifyMessage("");
     setResendMessage("");
@@ -69,7 +87,7 @@ export default function VerifyEmailForm() {
   }
 
   function handleResend() {
-    if (secondsLeft > 0) return;
+    if (secondsLeft > 0 || isBusy) return;
     setSecondsLeft(RESEND_COOLDOWN);
     setVerifyMessage("");
     setResendMessage(
@@ -77,6 +95,8 @@ export default function VerifyEmailForm() {
     );
     otpRef.current?.focus();
   }
+
+  const displayedVerifyMessage = statusNotice ?? verifyMessage;
 
   return (
     <section className="auth-card" aria-labelledby="verify-heading">
@@ -101,6 +121,7 @@ export default function VerifyEmailForm() {
         onSubmit={handleSubmit}
         noValidate
         aria-labelledby="verify-heading"
+        aria-busy={isBusy || undefined}
       >
         <div className="auth-field">
           <label htmlFor="otp-code">6-digit verification code</label>
@@ -117,6 +138,7 @@ export default function VerifyEmailForm() {
             pattern="\d{6}"
             enterKeyHint="done"
             required
+            disabled={isBusy}
             className="auth-input auth-otp-input"
             placeholder="000000"
             value={otp}
@@ -134,26 +156,51 @@ export default function VerifyEmailForm() {
             ))}
           </div>
           {error && (
-            <p id="otp-error" className="auth-field-error">
+            <p id="otp-error" className="auth-field-error" role="alert">
               {error}
             </p>
           )}
         </div>
 
-        {hasSubmitted && error && (
+        {serverError && (
+          <p className="auth-feedback auth-error" role="alert">
+            {serverError}
+          </p>
+        )}
+
+        {!serverError && hasSubmitted && error && (
           <p className="auth-feedback auth-error" role="alert">
             Please enter a complete 6-digit numeric code to continue.
           </p>
         )}
 
-        {verifyMessage && (
-          <p className="auth-feedback auth-success" role="status" aria-live="polite">
-            {verifyMessage}
+        {isSubmitting && (
+          <p className="auth-feedback auth-info" role="status" aria-live="polite">
+            Verifying code...
           </p>
         )}
 
-        <button type="submit" className="btn btn-primary auth-submit">
-          Verify email <span aria-hidden="true">&rarr;</span>
+        {displayedVerifyMessage && (
+          <p className="auth-feedback auth-success" role="status" aria-live="polite">
+            {displayedVerifyMessage}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          className="btn btn-primary auth-submit"
+          disabled={isBusy || Boolean(error)}
+        >
+          {isSubmitting ? (
+            <>
+              <span className="auth-spinner" aria-hidden="true" />
+              <span>Verifying...</span>
+            </>
+          ) : (
+            <>
+              Verify email <span aria-hidden="true">&rarr;</span>
+            </>
+          )}
         </button>
       </form>
 
@@ -162,10 +209,14 @@ export default function VerifyEmailForm() {
         <button
           type="button"
           className="auth-resend-btn"
-          disabled={secondsLeft > 0}
+          disabled={secondsLeft > 0 || isBusy}
           onClick={handleResend}
         >
-          {secondsLeft > 0 ? `Resend code in ${secondsLeft}s` : "Resend code"}
+          {isResending
+            ? "Resending..."
+            : secondsLeft > 0
+              ? `Resend code in ${secondsLeft}s`
+              : "Resend code"}
         </button>
       </div>
 
