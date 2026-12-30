@@ -210,4 +210,71 @@ describe("attributesCore — Student Attributes API integration", () => {
       (err) => err instanceof AttributesServiceError && err.code === "DUPLICATE_ATTRIBUTE"
     );
   });
+
+  it("does not re-POST already-synced attributes on retry after a downstream academic sync failure", async () => {
+    let attributePostCount = 0;
+    let academicAttempt = 0;
+
+    const initialSavedAttributes = createEmptyAttributeMap();
+    const draftAttributes = {
+      ...createEmptyAttributeMap(),
+      skill: [{ id: "local-1", label: "Python", notes: "2 years" }],
+    };
+
+    const attrDeps = {
+      createAttribute: async (payload) => {
+        attributePostCount += 1;
+        return {
+          ...ATTR_SKILL,
+          label: payload.label,
+          notes: payload.notes ?? null,
+        };
+      },
+      patchAttribute: async () => {
+        throw new Error("Should not patch unchanged attribute on retry");
+      },
+      deleteAttribute: async () => {
+        throw new Error("Should not delete attribute on retry");
+      },
+    };
+
+    // Attempt 1: profile + attributes succeed, downstream academic sync fails.
+    const firstAttrSync = await coreSyncStudentAttributes(
+      { previous: initialSavedAttributes, next: draftAttributes },
+      attrDeps
+    );
+    assert.equal(attributePostCount, 1);
+    assert.equal(firstAttrSync.attributes.skill[0].serverId, ATTR_SKILL.id);
+
+    // Preserve attrSync.attributes in savedSnapshot and draft immediately before academics sync.
+    const savedAttributesAfterPartialSuccess = firstAttrSync.attributes;
+    const draftAttributesAfterPartialSuccess = firstAttrSync.attributes;
+
+    const runAcademicSync = async () => {
+      academicAttempt += 1;
+      if (academicAttempt === 1) {
+        throw new Error("Simulated academic sync network failure");
+      }
+      return { ok: true };
+    };
+
+    await assert.rejects(() => runAcademicSync(), /Simulated academic sync network failure/);
+
+    // Attempt 2 (retry): attributes already have serverIds in both saved & draft -> 0 POSTs.
+    const retryAttrSync = await coreSyncStudentAttributes(
+      {
+        previous: savedAttributesAfterPartialSuccess,
+        next: draftAttributesAfterPartialSuccess,
+      },
+      attrDeps
+    );
+    assert.equal(attributePostCount, 1);
+    assert.equal(retryAttrSync.createdCount, 0);
+    assert.equal(retryAttrSync.updatedCount, 0);
+    assert.equal(retryAttrSync.deletedCount, 0);
+    assert.equal(retryAttrSync.attributes.skill[0].serverId, ATTR_SKILL.id);
+
+    const retryAcadResult = await runAcademicSync();
+    assert.deepEqual(retryAcadResult, { ok: true });
+  });
 });

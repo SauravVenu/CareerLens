@@ -419,6 +419,18 @@ export default function StudentProfileWorkspace({
         next: prepared.attributes,
       });
 
+      // Immediately preserve synced attribute serverIds in draft and savedSnapshot
+      // so a subsequent academic sync failure + retry will not re-POST them.
+      const savedAfterAttributes: StudentProfileState = {
+        ...previousSaved,
+        attributes: attrSync.attributes,
+      };
+      setDraft((prev) => ({
+        ...prev,
+        attributes: attrSync.attributes,
+      }));
+      setSavedSnapshot(JSON.stringify(savedAfterAttributes));
+
       const acadSync = await syncAcademicRecords({
         visibleKeys: getVisibleAcademicKeys(prepared.level),
         previous: previousSaved.acad,
