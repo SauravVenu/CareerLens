@@ -2,6 +2,7 @@
 
 
 import Image from "next/image";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 type Choice = "nah" | "mid" | "love";
@@ -99,16 +100,12 @@ export default function Home() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [picks, setPicks] = useState<Choice[]>([]);
   const [animClass, setAnimClass] = useState<AnimDirection>("");
-  const [toastMessage, setToastMessage] = useState("");
-  const [toastVisible, setToastVisible] = useState(false);
 
   const cardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (cardTimerRef.current) clearTimeout(cardTimerRef.current);
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
 
@@ -151,25 +148,12 @@ export default function Home() {
     setAnimClass("");
   }
 
-  function showToast(message: string) {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-    }
-    setToastMessage(message);
-    setToastVisible(true);
-    toastTimerRef.current = setTimeout(() => {
-      setToastVisible(false);
-      toastTimerRef.current = null;
-    }, 2600);
-  }
-
-  function handleLoginClick(event: React.MouseEvent<HTMLAnchorElement>) {
-    event.preventDefault();
-    showToast("Connect this link to your Next.js /login route.");
-  }
-
   return (
     <>
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       {/* SECTION 1: NAVIGATION */}
       <header className="site-header">
         <div className="container nav-inner">
@@ -180,9 +164,9 @@ export default function Home() {
             <a href="#how-it-works" className="nav-link hide-sm">
               How it works
             </a>
-            <a href="#login" className="nav-link" onClick={handleLoginClick}>
+            <Link href="/login" className="nav-link">
               Log in
-            </a>
+            </Link>
             <a href="#preview" className="btn btn-primary">
               Find my options
             </a>
@@ -190,6 +174,7 @@ export default function Home() {
         </div>
       </header>
 
+      <main id="main-content">
       {/* SECTION 2: HERO */}
       <section className="hero">
         <div className="container hero-grid">
@@ -386,6 +371,7 @@ export default function Home() {
           </a>
         </div>
       </section>
+      </main>
 
       <footer className="site-footer">
         <div className="container footer-inner">
@@ -395,10 +381,6 @@ export default function Home() {
           <span>Suggestions are guidance, not final decisions.</span>
         </div>
       </footer>
-
-      <div className={toastVisible ? "toast show" : "toast"} role="status" aria-live="polite">
-        {toastMessage}
-      </div>
     </>
   );
 }

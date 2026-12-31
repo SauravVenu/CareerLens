@@ -14,6 +14,7 @@ interface AcademicRecordCardProps {
   sectionKey: AcademicSectionKey;
   showRoleBadge: boolean;
   completionStatus?: CompletionStatus;
+  isStatusLockedToCompleted?: boolean;
   completionStatusError?: string;
   serverOverallPercentage?: string | null;
   rows: SubjectRow[];
@@ -42,6 +43,7 @@ export default function AcademicRecordCard({
   sectionKey,
   showRoleBadge,
   completionStatus,
+  isStatusLockedToCompleted = false,
   completionStatusError,
   serverOverallPercentage,
   rows,
@@ -74,44 +76,54 @@ export default function AcademicRecordCard({
           )}
         </h3>
 
-        <div
-          id={`status-${sectionKey}`}
-          className={
-            completionStatusError
-              ? "profile-status-group invalid"
-              : "profile-status-group"
-          }
-          role="group"
-          aria-label={`${meta.label} completion status`}
-        >
-          <button
-            id={`status-${sectionKey}-pursuing`}
-            type="button"
-            className="profile-opt profile-status-opt"
-            aria-pressed={completionStatus === "pursuing"}
-            aria-describedby={
-              completionStatusError ? `status-err-${sectionKey}` : undefined
-            }
-            onClick={() => onChangeCompletionStatus("pursuing")}
-          >
-            Pursuing
-          </button>
-          <button
-            id={`status-${sectionKey}-completed`}
-            type="button"
-            className="profile-opt profile-status-opt"
-            aria-pressed={completionStatus === "completed"}
-            aria-describedby={
-              completionStatusError ? `status-err-${sectionKey}` : undefined
-            }
-            onClick={() => onChangeCompletionStatus("completed")}
+        {isStatusLockedToCompleted ? (
+          <span
+            id={`status-${sectionKey}`}
+            className="profile-status-fixed"
+            aria-label={`${meta.label} status: Completed`}
           >
             Completed
-          </button>
-        </div>
+          </span>
+        ) : (
+          <div
+            id={`status-${sectionKey}`}
+            className={
+              completionStatusError
+                ? "profile-status-group invalid"
+                : "profile-status-group"
+            }
+            role="group"
+            aria-label={`${meta.label} completion status`}
+          >
+            <button
+              id={`status-${sectionKey}-pursuing`}
+              type="button"
+              className="profile-opt profile-status-opt"
+              aria-pressed={completionStatus === "pursuing"}
+              aria-describedby={
+                completionStatusError ? `status-err-${sectionKey}` : undefined
+              }
+              onClick={() => onChangeCompletionStatus("pursuing")}
+            >
+              Pursuing
+            </button>
+            <button
+              id={`status-${sectionKey}-completed`}
+              type="button"
+              className="profile-opt profile-status-opt"
+              aria-pressed={completionStatus === "completed"}
+              aria-describedby={
+                completionStatusError ? `status-err-${sectionKey}` : undefined
+              }
+              onClick={() => onChangeCompletionStatus("completed")}
+            >
+              Completed
+            </button>
+          </div>
+        )}
       </div>
 
-      {completionStatusError && (
+      {!isStatusLockedToCompleted && completionStatusError && (
         <p
           id={`status-err-${sectionKey}`}
           className="profile-status-err"

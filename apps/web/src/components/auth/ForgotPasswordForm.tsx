@@ -15,7 +15,20 @@ function validateEmail(email: string): string | undefined {
   return undefined;
 }
 
-export default function ForgotPasswordForm() {
+export interface ForgotPasswordFormProps {
+  /** Optional submitting state slot for future auth integration. */
+  isSubmitting?: boolean;
+  /** Optional server error banner slot for future auth integration. */
+  serverError?: string | null;
+  /** Optional confirmation notice slot for future auth integration. */
+  statusNotice?: string | null;
+}
+
+export default function ForgotPasswordForm({
+  isSubmitting = false,
+  serverError = null,
+  statusNotice = null,
+}: ForgotPasswordFormProps) {
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -40,6 +53,7 @@ export default function ForgotPasswordForm() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSubmitting) return;
     setHasSubmitted(true);
 
     const validationError = validateEmail(email);
@@ -62,6 +76,8 @@ export default function ForgotPasswordForm() {
     }, 0);
   }
 
+  const showConfirmation = Boolean(statusNotice || submittedEmail);
+
   return (
     <section className="auth-card" aria-labelledby="forgot-heading">
       <div className="auth-heading">
@@ -72,10 +88,16 @@ export default function ForgotPasswordForm() {
         </p>
       </div>
 
-      {submittedEmail ? (
+      {showConfirmation ? (
         <div className="auth-confirm-box" role="status" aria-live="polite">
           <p className="auth-feedback auth-success">
-            Reset request noted for <strong>{submittedEmail}</strong>. Password reset emails will be sent automatically once email delivery is enabled.
+            {statusNotice ? (
+              statusNotice
+            ) : (
+              <>
+                Reset request noted for <strong>{submittedEmail}</strong>. Password reset emails will be sent automatically once email delivery is enabled.
+              </>
+            )}
           </p>
           <div className="auth-confirm-actions">
             <Link href="/login" className="btn btn-primary auth-submit">
@@ -96,6 +118,7 @@ export default function ForgotPasswordForm() {
           onSubmit={handleSubmit}
           noValidate
           aria-labelledby="forgot-heading"
+          aria-busy={isSubmitting || undefined}
         >
           <div className="auth-field">
             <label htmlFor="forgot-email">Email address</label>
@@ -111,6 +134,7 @@ export default function ForgotPasswordForm() {
               spellCheck={false}
               enterKeyHint="done"
               required
+              disabled={isSubmitting}
               value={email}
               onChange={handleChange}
               onBlur={handleBlur}
@@ -118,14 +142,45 @@ export default function ForgotPasswordForm() {
               aria-describedby={error ? "forgot-email-error" : undefined}
             />
             {error && (
-              <p id="forgot-email-error" className="auth-field-error">
+              <p id="forgot-email-error" className="auth-field-error" role="alert">
                 {error}
               </p>
             )}
           </div>
 
-          <button type="submit" className="btn btn-primary auth-submit">
-            Send reset link <span aria-hidden="true">&rarr;</span>
+          {serverError && (
+            <p className="auth-feedback auth-error" role="alert">
+              {serverError}
+            </p>
+          )}
+
+          {!serverError && hasSubmitted && error && (
+            <p className="auth-feedback auth-error" role="alert">
+              Please fix the highlighted email field above to continue.
+            </p>
+          )}
+
+          {isSubmitting && (
+            <p className="auth-feedback auth-info" role="status" aria-live="polite">
+              Sending your reset request...
+            </p>
+          )}
+
+          <button
+            type="submit"
+            className="btn btn-primary auth-submit"
+            disabled={isSubmitting || Boolean(error)}
+          >
+            {isSubmitting ? (
+              <>
+                <span className="auth-spinner" aria-hidden="true" />
+                <span>Sending...</span>
+              </>
+            ) : (
+              <>
+                Send reset link <span aria-hidden="true">&rarr;</span>
+              </>
+            )}
           </button>
         </form>
       )}

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import Link from "next/link";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { createInitialStudentProfile } from "@/data/mockStudentProfile";
 import {
   ACADEMIC_SECTION_META,
@@ -21,11 +22,30 @@ import AcademicRecordsSection from "./AcademicRecordsSection";
 import BasicInfoSection from "./BasicInfoSection";
 import ProfileHeader, { ProfileWelcome } from "./ProfileHeader";
 import SelfDescriptionSection from "./SelfDescriptionSection";
-import StudentAttributesSection from "./StudentAttributesSection";
+import StudentAttributesSection, {
+  type StudentAttributesSectionHandle,
+} from "./StudentAttributesSection";
 
-interface StudentProfileWorkspaceProps {
+const UNFINISHED_ATTRIBUTE_EDIT_MESSAGE =
+  "Please click Done or Cancel on your unfinished attribute edit before saving.";
+
+export interface StudentProfileWorkspaceProps {
   initialStudentName?: string | null;
   initialProfile?: Partial<StudentProfileState>;
+  /** Optional presentational auth state slot for future auth wiring (defaults to "signed-in"). */
+  authState?: "loading" | "signed-out" | "signed-in";
+  /** Optional profile loading state slot for future API wiring. */
+  isLoading?: boolean;
+  /** Optional profile load error banner slot for future API wiring. */
+  loadError?: string | null;
+  /** Optional retry handler for load errors. */
+  onRetryLoad?: () => void;
+  /** Optional save error banner slot for future API wiring. */
+  saveError?: string | null;
+  /** Optional retry handler for save errors. */
+  onRetrySave?: () => void;
+  /** Optional saving state slot for future API wiring. */
+  isSaving?: boolean;
 }
 
 function cloneState(state: StudentProfileState): StudentProfileState {
@@ -63,23 +83,44 @@ function ensureVisibleRows(state: StudentProfileState): StudentProfileState {
   return next;
 }
 
+function normalizeAcademicStatuses(
+  state: StudentProfileState
+): StudentProfileState {
+  if (state.level === "12th" && state.acad.c10.completionStatus !== "completed") {
+    return {
+      ...state,
+      acad: {
+        ...state.acad,
+        c10: {
+          ...state.acad.c10,
+          completionStatus: "completed",
+        },
+      },
+    };
+  }
+  return state;
+}
+
 export default function StudentProfileWorkspace({
   initialStudentName,
   initialProfile,
+  authState = "signed-in",
+  isLoading = false,
+  loadError = null,
+  onRetryLoad,
+  saveError = null,
+  onRetrySave,
+  isSaving = false,
 }: StudentProfileWorkspaceProps) {
-  const [draft, setDraft] = useState<StudentProfileState>(() => {
-    const seededFullName =
-      initialProfile?.fullName ??
-      (initialStudentName?.trim().replace(/\s+/g, " ") || "");
-    return createInitialStudentProfile({
-      ...initialProfile,
-      fullName: seededFullName,
-    });
-  });
+  const [draft, setDraft] = useState<StudentProfileState>(() =>
+    normalizeAcademicStatuses(createInitialStudentProfile(initialProfile))
+  );
   const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
     JSON.stringify(draft)
   );
   const [statusMessage, setStatusMessage] = useState("");
+  const [hasUnfinishedAttributeEdits, setHasUnfinishedAttributeEdits] =
+    useState(false);
   const [completionStatusErrors, setCompletionStatusErrors] = useState<
     Partial<Record<AcademicSectionKey, string>>
   >({});
@@ -87,6 +128,8 @@ export default function StudentProfileWorkspace({
     Partial<Record<AcademicSectionKey, string | null>>
   >({});
   const [resetKey, setResetKey] = useState(0);
+
+  const attributesRef = useRef<StudentAttributesSectionHandle | null>(null);
 
   const visibleCompletionStatusErrors = useMemo(() => {
     const active: Partial<Record<AcademicSectionKey, string>> = {};
@@ -100,8 +143,9 @@ export default function StudentProfileWorkspace({
   }, [completionStatusErrors, draft.acad, draft.level]);
 
   const isDirty = useMemo(
-    () => JSON.stringify(draft) !== savedSnapshot,
-    [draft, savedSnapshot]
+    () =>
+      JSON.stringify(draft) !== savedSnapshot || hasUnfinishedAttributeEdits,
+    [draft, savedSnapshot, hasUnfinishedAttributeEdits]
   );
 
   const completedCount = useMemo(() => {
@@ -121,15 +165,22 @@ export default function StudentProfileWorkspace({
     return [basicOk, acadOk, aboutOk, attrOk].filter(Boolean).length;
   }, [draft]);
 
-  function handleFullNameChange(fullName: string) {
-    setStatusMessage("");
-    setDraft((prev) => ({ ...prev, fullName }));
-  }
-
   function handleLevelChange(nextLevel: Exclude<EducationLevel, "">) {
     setStatusMessage("");
     setCompletionStatusErrors({});
-    setDraft((prev) => ensureVisibleRows({ ...prev, level: nextLevel }));
+    setDraft((prev) => {
+      const next = ensureVisibleRows({ ...prev, level: nextLevel });
+      if (nextLevel === "12th") {
+        next.acad.c10.completionStatus = "completed";
+      } else if (
+        nextLevel === "10th" &&
+        prev.level === "12th" &&
+        !prev.acad.c10.recordId
+      ) {
+        next.acad.c10.completionStatus = undefined;
+      }
+      return next;
+    });
   }
 
   function handleBoardChange(board: string) {
@@ -148,16 +199,21 @@ export default function StudentProfileWorkspace({
       delete next[sectionKey];
       return next;
     });
-    setDraft((prev) => ({
-      ...prev,
-      acad: {
-        ...prev.acad,
-        [sectionKey]: {
-          ...prev.acad[sectionKey],
-          completionStatus,
+    setDraft((prev) => {
+      if (sectionKey === "c10" && prev.level === "12th") {
+        return prev;
+      }
+      return {
+        ...prev,
+        acad: {
+          ...prev.acad,
+          [sectionKey]: {
+            ...prev.acad[sectionKey],
+            completionStatus,
+          },
         },
-      },
-    }));
+      };
+    });
   }
 
   function handleAboutChange(about: string) {
@@ -221,6 +277,18 @@ export default function StudentProfileWorkspace({
     setFocusTargets((prev) => ({ ...prev, [sectionKey]: null }));
   }, []);
 
+  const handleUnfinishedAttributeEditsChange = useCallback(
+    (hasUnfinished: boolean) => {
+      setHasUnfinishedAttributeEdits(hasUnfinished);
+      if (!hasUnfinished) {
+        setStatusMessage((prev) =>
+          prev === UNFINISHED_ATTRIBUTE_EDIT_MESSAGE ? "" : prev
+        );
+      }
+    },
+    []
+  );
+
   function handleChangeAttributes(
     category: AttributeType,
     entries: StudentAttributeEntry[]
@@ -236,17 +304,7 @@ export default function StudentProfileWorkspace({
   }
 
   function handleSave() {
-    if (!(draft.fullName ?? "").trim()) {
-      setStatusMessage("Please enter your full name before saving.");
-      window.setTimeout(() => {
-        const fullNameInput = document.getElementById(
-          "profile-full-name"
-        ) as HTMLInputElement | null;
-        fullNameInput?.focus();
-      }, 0);
-      return;
-    }
-
+    if (isSaving) return;
     const missingStatusErrors: Partial<Record<AcademicSectionKey, string>> = {};
     let firstMissingStatusKey: AcademicSectionKey | null = null;
     for (const key of getVisibleAcademicKeys(draft.level)) {
@@ -291,6 +349,11 @@ export default function StudentProfileWorkspace({
       }
     }
 
+    if (attributesRef.current?.focusFirstUnfinishedEdit()) {
+      setStatusMessage(UNFINISHED_ATTRIBUTE_EDIT_MESSAGE);
+      return;
+    }
+
     const cleaned: StudentProfileState = cloneState(draft);
     cleaned.acad.c10.rows = cleaned.acad.c10.rows.filter(
       (row) => !isSubjectRowBlank(row)
@@ -306,29 +369,152 @@ export default function StudentProfileWorkspace({
   }
 
   function handleDiscard() {
+    if (isSaving) return;
     const restored = JSON.parse(savedSnapshot) as StudentProfileState;
     setDraft(restored);
+    setHasUnfinishedAttributeEdits(false);
     setCompletionStatusErrors({});
     setStatusMessage("");
     setResetKey((prev) => prev + 1);
   }
 
+  if (authState === "loading") {
+    return (
+      <div className="profile-shell">
+        <a href="#main-content" className="skip-link">
+          Skip to main content
+        </a>
+        <ProfileHeader />
+        <main id="main-content" className="profile-page">
+          <section
+            className="profile-section profile-state-card"
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+          >
+            <span className="profile-spinner" aria-hidden="true" />
+            <h1>Checking your account session...</h1>
+            <p className="profile-hint">Please wait a moment while we prepare your profile.</p>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  if (authState === "signed-out") {
+    return (
+      <div className="profile-shell">
+        <a href="#main-content" className="skip-link">
+          Skip to main content
+        </a>
+        <ProfileHeader />
+        <main id="main-content" className="profile-page">
+          <section
+            className="profile-section profile-state-card"
+            aria-labelledby="profile-signed-out-heading"
+          >
+            <h1 id="profile-signed-out-heading">Sign in to view your profile</h1>
+            <p className="profile-hint">
+              Log in or create a CareerLens account to save and manage your student profile.
+            </p>
+            <div className="profile-state-actions">
+              <Link href="/login" className="profile-btn-plain profile-btn-save profile-state-link">
+                Log in
+              </Link>
+              <Link href="/signup" className="profile-btn-plain profile-state-link">
+                Create account
+              </Link>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  if (isLoading) {
+    return (
+      <div className="profile-shell">
+        <a href="#main-content" className="skip-link">
+          Skip to main content
+        </a>
+        <ProfileHeader />
+        <main id="main-content" className="profile-page">
+          <section
+            className="profile-section profile-state-card"
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+          >
+            <span className="profile-spinner" aria-hidden="true" />
+            <h1>Loading your student profile...</h1>
+            <p className="profile-hint">Your details will appear in a moment.</p>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="profile-shell">
+        <a href="#main-content" className="skip-link">
+          Skip to main content
+        </a>
+        <ProfileHeader />
+        <main id="main-content" className="profile-page">
+          <section className="profile-section profile-state-card" role="alert">
+            <h1>Could not load your profile</h1>
+            <p className="profile-hint">{loadError}</p>
+            {onRetryLoad && (
+              <div className="profile-state-actions">
+                <button
+                  type="button"
+                  className="profile-btn-plain profile-btn-save"
+                  onClick={onRetryLoad}
+                >
+                  Try again
+                </button>
+              </div>
+            )}
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="profile-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       <ProfileHeader />
 
-      <main className="profile-page">
+      <main id="main-content" className="profile-page">
         <ProfileWelcome
-          studentName={draft.fullName?.trim() ? draft.fullName : initialStudentName}
+          studentName={initialStudentName ?? draft.fullName}
           completedCount={completedCount}
         />
 
+        {saveError && (
+          <div className="profile-save-error" role="alert">
+            <span>{saveError}</span>
+            {onRetrySave && (
+              <button
+                type="button"
+                className="profile-btn-plain"
+                onClick={onRetrySave}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
         <div>
           <BasicInfoSection
-            fullName={draft.fullName ?? ""}
             level={draft.level}
             board={draft.board}
-            onFullNameChange={handleFullNameChange}
             onLevelChange={handleLevelChange}
             onBoardChange={handleBoardChange}
           />
@@ -352,20 +538,24 @@ export default function StudentProfileWorkspace({
 
           <StudentAttributesSection
             key={resetKey}
+            ref={attributesRef}
             attributes={draft.attributes}
             onChangeAttributes={handleChangeAttributes}
+            onUnfinishedEditsChange={handleUnfinishedAttributeEditsChange}
           />
         </div>
       </main>
 
       <div className="profile-bar">
-        <span id="profile-st" role="status">
-          {statusMessage || (isDirty ? "Unsaved changes" : "No changes yet")}
+        <span id="profile-st" role="status" aria-live="polite">
+          {isSaving
+            ? "Saving..."
+            : statusMessage || (isDirty ? "Unsaved changes" : "No changes yet")}
         </span>
         <button
           type="button"
           className="profile-btn-plain"
-          disabled={!isDirty}
+          disabled={!isDirty || isSaving}
           onClick={handleDiscard}
         >
           Discard
@@ -373,10 +563,18 @@ export default function StudentProfileWorkspace({
         <button
           type="button"
           className="profile-btn-plain profile-btn-save"
-          disabled={!isDirty}
+          disabled={!isDirty || isSaving}
+          aria-busy={isSaving || undefined}
           onClick={handleSave}
         >
-          Save profile
+          {isSaving ? (
+            <span className="profile-btn-inner">
+              <span className="profile-spinner profile-spinner-sm" aria-hidden="true" />
+              <span>Saving...</span>
+            </span>
+          ) : (
+            "Save profile"
+          )}
         </button>
       </div>
     </div>
