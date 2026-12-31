@@ -11,7 +11,14 @@ import {
   type KeyboardEvent,
 } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  AuthServiceError,
+  fetchAuthMe,
+  resendSignupOtp,
+  resolvePostAuthRoute,
+  verifyEmailOtp,
+} from "@/lib/authService";
 import {
   OTP_LENGTH,
   RESEND_COOLDOWN_SECONDS,
@@ -47,27 +54,34 @@ export interface VerifyEmailFormProps {
 }
 
 export default function VerifyEmailForm({
-  isSubmitting = false,
-  isResending = false,
+  isSubmitting: externalIsSubmitting = false,
+  isResending: externalIsResending = false,
   serverError = null,
   otpErrorKind = null,
   statusNotice = null,
   onVerify,
   onResend,
 }: VerifyEmailFormProps) {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const email = searchParams.get("email")?.trim() ?? "";
 
   const [digits, setDigits] = useState<string[]>(createEmptyOtpDigits);
   const [error, setError] = useState("");
+  const [submitError, setSubmitError] = useState("");
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [internalIsVerifying, setInternalIsVerifying] = useState(false);
+  const [internalIsResending, setInternalIsResending] = useState(false);
   const [localNotice, setLocalNotice] = useState("");
   const [resendNotice, setResendNotice] = useState("");
   const [secondsLeft, setSecondsLeft] = useState(RESEND_COOLDOWN_SECONDS);
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const isSubmitting = externalIsSubmitting || internalIsVerifying;
+  const isResending = externalIsResending || internalIsResending;
   const isBusy = isSubmitting || isResending;
-  const effectiveServerError = resolveOtpServerError(serverError, otpErrorKind);
+  const effectiveServerError =
+    resolveOtpServerError(serverError, otpErrorKind) || submitError || null;
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
@@ -85,6 +99,7 @@ export default function VerifyEmailForm({
     setDigits(nextDigits);
     if (localNotice) setLocalNotice("");
     if (resendNotice) setResendNotice("");
+    if (submitError) setSubmitError("");
     if (error && isValidOtpCode(joinOtpDigits(nextDigits))) {
       setError("");
     }
@@ -147,12 +162,13 @@ export default function VerifyEmailForm({
     setError(validateOtpDigits(digits) ?? "");
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isBusy) return;
     setHasSubmitted(true);
     setLocalNotice("");
     setResendNotice("");
+    setSubmitError("");
 
     const validationError = validateOtpDigits(digits);
     if (validationError) {
@@ -164,30 +180,59 @@ export default function VerifyEmailForm({
     setError("");
     const code = joinOtpDigits(digits);
     if (onVerify) {
-      void onVerify(code);
+      await onVerify(code);
       return;
     }
 
-    setLocalNotice(
-      "All 6 digits entered. Email verification is not connected yet — account verification will be enabled once Supabase Auth is wired."
-    );
+    setInternalIsVerifying(true);
+    try {
+      await verifyEmailOtp({ email, token: code });
+      setLocalNotice("Email verified! Setting up your account...");
+      try {
+        const authMe = await fetchAuthMe();
+        router.replace(resolvePostAuthRoute(authMe));
+      } catch {
+        router.replace("/profile?onboarding=1");
+      }
+    } catch (err) {
+      if (err instanceof AuthServiceError) {
+        setSubmitError(err.message);
+      } else {
+        setSubmitError("Unable to verify this code. Please try again.");
+      }
+    } finally {
+      setInternalIsVerifying(false);
+    }
   }
 
-  function handleResend() {
+  async function handleResend() {
     if (!canResendOtp(secondsLeft, isBusy)) return;
-    setSecondsLeft(RESEND_COOLDOWN_SECONDS);
     setLocalNotice("");
+    setResendNotice("");
+    setSubmitError("");
+
     if (onResend) {
-      setResendNotice("");
-      void onResend();
+      setSecondsLeft(RESEND_COOLDOWN_SECONDS);
+      await onResend();
       focusDigit(0);
       return;
     }
 
-    setResendNotice(
-      "Resend is not connected yet — no verification email was sent. Cooldown reset to 30 seconds."
-    );
-    focusDigit(0);
+    setInternalIsResending(true);
+    try {
+      await resendSignupOtp(email);
+      setSecondsLeft(RESEND_COOLDOWN_SECONDS);
+      setResendNotice("A new 6-digit verification code has been sent to your email.");
+      focusDigit(0);
+    } catch (err) {
+      if (err instanceof AuthServiceError) {
+        setSubmitError(err.message);
+      } else {
+        setSubmitError("Unable to resend the verification code. Please try again.");
+      }
+    } finally {
+      setInternalIsResending(false);
+    }
   }
 
   const describedBy =
@@ -300,7 +345,7 @@ export default function VerifyEmailForm({
         )}
 
         {!statusNotice && localNotice && (
-          <p className="auth-feedback auth-info" role="status" aria-live="polite">
+          <p className="auth-feedback auth-success" role="status" aria-live="polite">
             {localNotice}
           </p>
         )}

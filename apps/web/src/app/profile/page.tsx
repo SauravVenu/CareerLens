@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import ProtectedRoute from "@/components/auth/ProtectedRoute";
 import StudentProfileWorkspace from "@/components/profile/StudentProfileWorkspace";
 import "./profile.css";
 
@@ -9,5 +10,9 @@ export const metadata: Metadata = {
 };
 
 export default function ProfilePage() {
-  return <StudentProfileWorkspace />;
+  return (
+    <ProtectedRoute>
+      <StudentProfileWorkspace />
+    </ProtectedRoute>
+  );
 }

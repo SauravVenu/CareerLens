@@ -4,7 +4,7 @@ import ResetPasswordForm from "@/components/auth/ResetPasswordForm";
 
 export const metadata: Metadata = {
   title: "Reset password — CareerLens",
-  description: "Request a password reset for your CareerLens student account.",
+  description: "Set a new password for your CareerLens student account.",
 };
 
 export default function ResetPasswordPage() {

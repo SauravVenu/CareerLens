@@ -2,6 +2,13 @@
 
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  AuthServiceError,
+  fetchAuthMe,
+  resolvePostAuthRoute,
+  signInWithEmail,
+} from "@/lib/authService";
 import GoogleAuthButton from "./GoogleAuthButton";
 
 type FieldName = "email" | "password";
@@ -54,20 +61,27 @@ export interface LoginFormProps {
 }
 
 export default function LoginForm({
-  isSubmitting = false,
+  isSubmitting: externalIsSubmitting = false,
   isGoogleSubmitting = false,
   serverError = null,
   statusNotice = null,
 }: LoginFormProps) {
+  const router = useRouter();
   const [values, setValues] = useState<FormValues>({
     email: "",
     password: "",
   });
   const [errors, setErrors] = useState<FieldErrors>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [internalIsSubmitting, setInternalIsSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
+  const [submitError, setSubmitError] = useState("");
+  const [unconfirmedEmail, setUnconfirmedEmail] = useState("");
   const [googleNotice, setGoogleNotice] = useState("");
+
+  const isSubmitting = externalIsSubmitting || internalIsSubmitting;
+  const activeError = serverError || submitError;
 
   const emailRef = useRef<HTMLInputElement | null>(null);
   const passwordRef = useRef<HTMLInputElement | null>(null);
@@ -85,6 +99,8 @@ export default function LoginForm({
       };
       setValues(nextValues);
       if (statusMessage) setStatusMessage("");
+      if (submitError) setSubmitError("");
+      if (unconfirmedEmail) setUnconfirmedEmail("");
       if (googleNotice) setGoogleNotice("");
 
       if (errors[field]) {
@@ -117,10 +133,12 @@ export default function LoginForm({
   const hasErrors = FIELD_ORDER.some((field) => Boolean(errors[field]));
   const isBusy = isSubmitting || isGoogleSubmitting;
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isBusy) return;
     setStatusMessage("");
+    setSubmitError("");
+    setUnconfirmedEmail("");
     setGoogleNotice("");
     setHasSubmitted(true);
 
@@ -138,10 +156,39 @@ export default function LoginForm({
     }
 
     setErrors({});
-    setHasSubmitted(false);
-    setStatusMessage(
-      "Thanks for entering your details! Account sign-in will be enabled once student accounts go live."
-    );
+    setInternalIsSubmitting(true);
+    const trimmedEmail = values.email.trim();
+
+    try {
+      await signInWithEmail(trimmedEmail, values.password);
+      const nextParam =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("next")
+          : null;
+
+      try {
+        const authMe = await fetchAuthMe();
+        router.replace(resolvePostAuthRoute(authMe, nextParam));
+      } catch (meErr) {
+        if (meErr instanceof AuthServiceError && meErr.code === "SESSION_EXPIRED") {
+          setSubmitError(meErr.message);
+          return;
+        }
+        // Session is valid; fall back to /profile where AuthProvider will retry /auth/me.
+        router.replace("/profile");
+      }
+    } catch (err) {
+      if (err instanceof AuthServiceError) {
+        setSubmitError(err.message);
+        if (err.code === "EMAIL_NOT_CONFIRMED") {
+          setUnconfirmedEmail(trimmedEmail);
+        }
+      } else {
+        setSubmitError("Unable to log in right now. Please try again.");
+      }
+    } finally {
+      setInternalIsSubmitting(false);
+    }
   }
 
   function handleGoogleClick() {
@@ -239,13 +286,24 @@ export default function LoginForm({
           )}
         </div>
 
-        {serverError && (
+        {activeError && (
           <p className="auth-feedback auth-error" role="alert">
-            {serverError}
+            {activeError}
+            {unconfirmedEmail && (
+              <>
+                {" "}
+                <Link
+                  href={`/verify-email?email=${encodeURIComponent(unconfirmedEmail)}`}
+                  className="auth-inline-link"
+                >
+                  Verify your email
+                </Link>
+              </>
+            )}
           </p>
         )}
 
-        {!serverError && hasSubmitted && hasErrors && (
+        {!activeError && hasSubmitted && hasErrors && (
           <p className="auth-feedback auth-error" role="alert">
             Please fix the highlighted fields above to continue.
           </p>

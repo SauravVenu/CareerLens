@@ -1,8 +1,27 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/contexts/AuthContext";
 import { createInitialStudentProfile } from "@/data/mockStudentProfile";
+import {
+  AcademicsServiceError,
+  loadAcademicRecords,
+  syncAcademicRecords,
+} from "@/lib/academicsService";
+import {
+  AttributesServiceError,
+  loadStudentAttributes,
+  syncStudentAttributes,
+} from "@/lib/attributesService";
+import {
+  applyProfileResponseToState,
+  extractSignupFullName,
+  loadStudentProfile,
+  ProfileServiceError,
+  saveStudentProfile,
+} from "@/lib/profileService";
 import {
   ACADEMIC_SECTION_META,
   ATTRIBUTE_ORDER,
@@ -110,14 +129,33 @@ export default function StudentProfileWorkspace({
   onRetryLoad,
   saveError = null,
   onRetrySave,
-  isSaving = false,
+  isSaving: externalIsSaving = false,
 }: StudentProfileWorkspaceProps) {
-  const [draft, setDraft] = useState<StudentProfileState>(() =>
-    normalizeAcademicStatuses(createInitialStudentProfile(initialProfile))
-  );
+  const router = useRouter();
+  const { status: authStatus, user, refreshAuthMe, signOut } = useAuth();
+
+  const [draft, setDraft] = useState<StudentProfileState>(() => {
+    const seededFullName =
+      initialProfile?.fullName ??
+      (initialStudentName?.trim().replace(/\s+/g, " ") || "");
+    return normalizeAcademicStatuses(
+      createInitialStudentProfile({
+        ...initialProfile,
+        fullName: seededFullName,
+      })
+    );
+  });
   const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
     JSON.stringify(draft)
   );
+  const [profileExists, setProfileExists] = useState(false);
+  const [isLoadingProfile, setIsLoadingProfile] = useState(true);
+  const [internalLoadError, setInternalLoadError] = useState("");
+  const [internalIsSaving, setInternalIsSaving] = useState(false);
+  const [internalSaveError, setInternalSaveError] = useState("");
+  const isSaving = externalIsSaving || internalIsSaving;
+  const activeLoadError = loadError || internalLoadError;
+  const activeSaveError = saveError || internalSaveError;
   const [statusMessage, setStatusMessage] = useState("");
   const [hasUnfinishedAttributeEdits, setHasUnfinishedAttributeEdits] =
     useState(false);
@@ -128,6 +166,68 @@ export default function StudentProfileWorkspace({
     Partial<Record<AcademicSectionKey, string | null>>
   >({});
   const [resetKey, setResetKey] = useState(0);
+  const hasLoadedRef = useRef(false);
+
+  const fetchPersistedProfile = useCallback(async () => {
+    setIsLoadingProfile(true);
+    setInternalLoadError("");
+    try {
+      const { profile } = await loadStudentProfile();
+      if (profile) {
+        setProfileExists(true);
+        const [attributes, acad] = await Promise.all([
+          loadStudentAttributes(),
+          loadAcademicRecords(),
+        ]);
+        setDraft((prev) => {
+          const merged = ensureVisibleRows({
+            ...applyProfileResponseToState(prev, profile),
+            attributes,
+            acad,
+          });
+          setSavedSnapshot(JSON.stringify(merged));
+          return merged;
+        });
+      } else {
+        setProfileExists(false);
+        const signupName = extractSignupFullName(
+          user?.user_metadata as Record<string, unknown> | undefined
+        );
+        if (signupName) {
+          setDraft((prev) => {
+            if (prev.fullName?.trim()) return prev;
+            const seeded = { ...prev, fullName: signupName };
+            setSavedSnapshot(JSON.stringify(seeded));
+            return seeded;
+          });
+        }
+      }
+    } catch (err) {
+      if (
+        (err instanceof ProfileServiceError ||
+          err instanceof AttributesServiceError ||
+          err instanceof AcademicsServiceError) &&
+        err.code === "SESSION_EXPIRED"
+      ) {
+        await signOut();
+        router.replace("/login?next=/profile");
+        return;
+      }
+      setInternalLoadError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load your profile. Please try again."
+      );
+    } finally {
+      setIsLoadingProfile(false);
+    }
+  }, [router, signOut, user]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || hasLoadedRef.current) return;
+    hasLoadedRef.current = true;
+    void fetchPersistedProfile();
+  }, [authStatus, fetchPersistedProfile]);
 
   const attributesRef = useRef<StudentAttributesSectionHandle | null>(null);
 
@@ -303,8 +403,27 @@ export default function StudentProfileWorkspace({
     }));
   }
 
-  function handleSave() {
-    if (isSaving) return;
+  async function handleSave() {
+    if (isSaving || isLoadingProfile) return;
+    setInternalSaveError("");
+
+    if (!(draft.fullName ?? "").trim()) {
+      setStatusMessage("Please enter your full name before saving.");
+      window.setTimeout(() => {
+        const fullNameInput = document.getElementById(
+          "profile-full-name"
+        ) as HTMLInputElement | null;
+        fullNameInput?.focus();
+      }, 0);
+      return;
+    }
+
+    if (draft.level !== "10th" && draft.level !== "12th") {
+      setStatusMessage(
+        "Please select your current education level (Class 10 or Class 12) before saving."
+      );
+      return;
+    }
     const missingStatusErrors: Partial<Record<AcademicSectionKey, string>> = {};
     let firstMissingStatusKey: AcademicSectionKey | null = null;
     for (const key of getVisibleAcademicKeys(draft.level)) {
@@ -362,10 +481,92 @@ export default function StudentProfileWorkspace({
       (row) => !isSubjectRowBlank(row)
     );
     const prepared = ensureVisibleRows(cleaned);
+    const previousSaved = JSON.parse(savedSnapshot) as StudentProfileState;
 
-    setDraft(prepared);
-    setSavedSnapshot(JSON.stringify(prepared));
-    setStatusMessage("✓ Saved for this session");
+    setInternalIsSaving(true);
+    setStatusMessage("Saving profile...");
+    try {
+      const result = await saveStudentProfile({
+        exists: profileExists,
+        previous: previousSaved,
+        next: prepared,
+      });
+
+      if (result.created || result.profile) {
+        setProfileExists(true);
+        void refreshAuthMe();
+      }
+
+      const attrSync = await syncStudentAttributes({
+        previous: previousSaved.attributes,
+        next: prepared.attributes,
+      });
+
+      // Immediately preserve synced attribute serverIds in draft and savedSnapshot
+      // so a subsequent academic sync failure + retry will not re-POST them.
+      const savedAfterAttributes: StudentProfileState = {
+        ...previousSaved,
+        attributes: attrSync.attributes,
+      };
+      setDraft((prev) => ({
+        ...prev,
+        attributes: attrSync.attributes,
+      }));
+      setSavedSnapshot(JSON.stringify(savedAfterAttributes));
+
+      const acadSync = await syncAcademicRecords({
+        visibleKeys: getVisibleAcademicKeys(prepared.level),
+        previous: previousSaved.acad,
+        next: prepared.acad,
+      });
+
+      const nextState: StudentProfileState = ensureVisibleRows({
+        ...(result.profile
+          ? applyProfileResponseToState(prepared, result.profile)
+          : prepared),
+        attributes: attrSync.attributes,
+        acad: acadSync.sections,
+      });
+
+      const hasAttrChanges =
+        attrSync.createdCount > 0 ||
+        attrSync.updatedCount > 0 ||
+        attrSync.deletedCount > 0;
+
+      setDraft(nextState);
+      setSavedSnapshot(JSON.stringify(nextState));
+      setStatusMessage(
+        result.created
+          ? "✓ Profile created and saved"
+          : result.updated || hasAttrChanges || acadSync.mutated
+            ? "✓ Profile, attributes, and academics saved"
+            : "✓ No server changes needed"
+      );
+    } catch (err) {
+      if (err instanceof AcademicsServiceError && err.partialSections) {
+        setDraft((prev) =>
+          ensureVisibleRows({ ...prev, acad: err.partialSections! })
+        );
+      }
+      if (
+        (err instanceof ProfileServiceError ||
+          err instanceof AttributesServiceError ||
+          err instanceof AcademicsServiceError) &&
+        err.code === "SESSION_EXPIRED"
+      ) {
+        await signOut();
+        router.replace("/login?next=/profile");
+        return;
+      }
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Unable to save your profile. Please try again.";
+      setInternalSaveError(message);
+      setStatusMessage("");
+    } finally {
+      setInternalIsSaving(false);
+    }
   }
 
   function handleDiscard() {
@@ -496,18 +697,35 @@ export default function StudentProfileWorkspace({
           completedCount={completedCount}
         />
 
-        {saveError && (
+        {isLoadingProfile && (
+          <p className="profile-done" role="status" aria-live="polite">
+            Loading your saved profile...
+          </p>
+        )}
+
+        {activeLoadError && (
           <div className="profile-save-error" role="alert">
-            <span>{saveError}</span>
-            {onRetrySave && (
-              <button
-                type="button"
-                className="profile-btn-plain"
-                onClick={onRetrySave}
-              >
-                Retry
-              </button>
-            )}
+            <span>{activeLoadError}</span>
+            <button
+              type="button"
+              className="profile-btn-plain"
+              onClick={() => void fetchPersistedProfile()}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {activeSaveError && (
+          <div className="profile-save-error" role="alert">
+            <span>{activeSaveError}</span>
+            <button
+              type="button"
+              className="profile-btn-plain"
+              onClick={onRetrySave ?? (() => void handleSave())}
+            >
+              Retry
+            </button>
           </div>
         )}
 
@@ -550,7 +768,9 @@ export default function StudentProfileWorkspace({
         <span id="profile-st" role="status" aria-live="polite">
           {isSaving
             ? "Saving..."
-            : statusMessage || (isDirty ? "Unsaved changes" : "No changes yet")}
+            : activeSaveError ||
+              statusMessage ||
+              (isDirty ? "Unsaved changes" : "No changes yet")}
         </span>
         <button
           type="button"
@@ -563,9 +783,9 @@ export default function StudentProfileWorkspace({
         <button
           type="button"
           className="profile-btn-plain profile-btn-save"
-          disabled={!isDirty || isSaving}
+          disabled={!isDirty || isSaving || isLoadingProfile}
           aria-busy={isSaving || undefined}
-          onClick={handleSave}
+          onClick={() => void handleSave()}
         >
           {isSaving ? (
             <span className="profile-btn-inner">

@@ -2,217 +2,254 @@
 
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { AuthServiceError, updatePassword } from "@/lib/authService";
 
-const GMAIL_LOCAL_PART_PATTERN = /^[A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*$/;
-const INVALID_GMAIL_MESSAGE =
-  "Please enter a valid Gmail address ending in @gmail.com.";
+type FieldName = "password" | "confirmPassword";
 
-export interface ResetPasswordFormProps {
-  /** Optional loading state slot for future auth integration. */
-  isSubmitting?: boolean;
-  /** Optional error banner slot for future auth integration. */
-  serverError?: string | null;
-  /** Optional status/confirmation message slot for future auth integration. */
-  statusNotice?: string | null;
+interface FormValues {
+  password: string;
+  confirmPassword: string;
 }
 
-function validateEmail(email: string): string | undefined {
-  const trimmed = email.trim();
-  if (!trimmed) {
-    return "Please enter your email address.";
+type FieldErrors = Partial<Record<FieldName, string>>;
+
+const FIELD_ORDER: FieldName[] = ["password", "confirmPassword"];
+
+function validateField(field: FieldName, values: FormValues): string | undefined {
+  switch (field) {
+    case "password":
+      if (!values.password) {
+        return "Please enter a new password.";
+      }
+      if (values.password.length < 8) {
+        return "Password must be at least 8 characters long.";
+      }
+      return undefined;
+    case "confirmPassword":
+      if (!values.confirmPassword) {
+        return "Please confirm your new password.";
+      }
+      if (values.confirmPassword !== values.password) {
+        return "Passwords do not match. Enter the same password again.";
+      }
+      return undefined;
   }
-  const atIndex = trimmed.indexOf("@");
-  if (atIndex <= 0 || atIndex !== trimmed.lastIndexOf("@")) {
-    return INVALID_GMAIL_MESSAGE;
-  }
-  const localPart = trimmed.slice(0, atIndex);
-  const domain = trimmed.slice(atIndex + 1);
-  if (
-    !GMAIL_LOCAL_PART_PATTERN.test(localPart) ||
-    domain.toLowerCase() !== "gmail.com"
-  ) {
-    return INVALID_GMAIL_MESSAGE;
-  }
-  return undefined;
 }
 
-export default function ResetPasswordForm({
-  isSubmitting = false,
-  serverError = null,
-  statusNotice = null,
-}: ResetPasswordFormProps) {
-  const [email, setEmail] = useState("");
-  const [error, setError] = useState("");
-  const [hasSubmitted, setHasSubmitted] = useState(false);
-  const [submittedEmail, setSubmittedEmail] = useState("");
+export default function ResetPasswordForm() {
+  const router = useRouter();
+  const [values, setValues] = useState<FormValues>({
+    password: "",
+    confirmPassword: "",
+  });
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [submitError, setSubmitError] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  const emailRef = useRef<HTMLInputElement | null>(null);
+  const passwordRef = useRef<HTMLInputElement | null>(null);
+  const confirmPasswordRef = useRef<HTMLInputElement | null>(null);
 
-  function handleChange(event: ChangeEvent<HTMLInputElement>) {
-    const nextEmail = event.target.value;
-    setEmail(nextEmail);
-    if (nextEmail.length > 0 || hasSubmitted || error) {
-      setError(validateEmail(nextEmail) ?? "");
-    }
+  const fieldRefs: Record<FieldName, React.RefObject<HTMLInputElement | null>> = {
+    password: passwordRef,
+    confirmPassword: confirmPasswordRef,
+  };
+
+  function handleChange(field: FieldName) {
+    return (event: ChangeEvent<HTMLInputElement>) => {
+      const nextValues: FormValues = {
+        ...values,
+        [field]: event.target.value,
+      };
+      setValues(nextValues);
+      if (submitError) setSubmitError("");
+
+      if (errors[field] || (field === "password" && errors.confirmPassword)) {
+        setErrors((prev) => {
+          const next = { ...prev };
+          if (prev[field]) {
+            const msg = validateField(field, nextValues);
+            if (msg) next[field] = msg;
+            else delete next[field];
+          }
+          if (field === "password" && prev.confirmPassword) {
+            const confirmMsg = validateField("confirmPassword", nextValues);
+            if (confirmMsg) next.confirmPassword = confirmMsg;
+            else delete next.confirmPassword;
+          }
+          return next;
+        });
+      }
+    };
   }
 
-  function handleBlur() {
-    if (email.length === 0 && !hasSubmitted && !error) {
-      return;
-    }
-    setError(validateEmail(email) ?? "");
-  }
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isSubmitting) return;
-    setHasSubmitted(true);
+    setSubmitError("");
+    setSuccessMessage("");
 
-    const validationError = validateEmail(email);
-    if (validationError) {
-      setError(validationError);
-      emailRef.current?.focus();
+    const nextErrors: FieldErrors = {};
+    for (const field of FIELD_ORDER) {
+      const msg = validateField(field, values);
+      if (msg) nextErrors[field] = msg;
+    }
+
+    const firstInvalid = FIELD_ORDER.find((field) => Boolean(nextErrors[field]));
+    if (firstInvalid) {
+      setErrors(nextErrors);
+      fieldRefs[firstInvalid].current?.focus();
       return;
     }
 
-    setError("");
-    setSubmittedEmail(email.trim());
+    setErrors({});
+    setIsSubmitting(true);
+    try {
+      await updatePassword(values.password);
+      setSuccessMessage("Your password has been updated. Redirecting to log in...");
+      window.setTimeout(() => {
+        router.replace("/login");
+      }, 1200);
+    } catch (err) {
+      if (err instanceof AuthServiceError) {
+        setSubmitError(err.message);
+      } else {
+        setSubmitError("Unable to update your password. Please request a new reset link.");
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   }
-
-  function handleResetView() {
-    setSubmittedEmail("");
-    setHasSubmitted(false);
-    setError("");
-    window.setTimeout(() => {
-      emailRef.current?.focus();
-    }, 0);
-  }
-
-  const liveValidationError = validateEmail(email);
-  const showConfirmation = Boolean(statusNotice || submittedEmail);
 
   return (
     <section className="auth-card" aria-labelledby="reset-heading">
       <div className="auth-heading">
-        <span className="auth-eyebrow">Account recovery</span>
-        <h1 id="reset-heading">Reset your password</h1>
-        <p>
-          Enter your email address to prepare a password reset request.
-        </p>
+        <span className="auth-eyebrow">Password reset</span>
+        <h1 id="reset-heading">Choose a new password</h1>
+        <p>Enter a new password for your CareerLens account.</p>
       </div>
 
-      {showConfirmation ? (
-        <div className="auth-confirm-box" role="status" aria-live="polite">
-          <p className="auth-feedback auth-success">
-            {statusNotice ? (
-              statusNotice
-            ) : (
-              <>
-                Email address verified for <strong>{submittedEmail}</strong>. Password reset delivery is not connected yet, so no email has been sent. Once account recovery is live, reset instructions will be sent to this address.
-              </>
-            )}
-          </p>
-          <div className="auth-confirm-actions">
-            <Link href="/login" className="btn btn-primary auth-submit">
-              Return to log in <span aria-hidden="true">&rarr;</span>
-            </Link>
+      <form
+        className="auth-form"
+        onSubmit={handleSubmit}
+        noValidate
+        aria-labelledby="reset-heading"
+      >
+        <div className="auth-field">
+          <label htmlFor="reset-password">New password</label>
+          <span id="reset-password-hint" className="auth-hint">
+            Use at least 8 characters.
+          </span>
+          <div className="auth-password-wrap">
+            <input
+              ref={passwordRef}
+              id="reset-password"
+              name="password"
+              type={showPassword ? "text" : "password"}
+              className="auth-input auth-password-input"
+              placeholder="Create a new password"
+              autoComplete="new-password"
+              minLength={8}
+              enterKeyHint="next"
+              required
+              disabled={isSubmitting}
+              value={values.password}
+              onChange={handleChange("password")}
+              aria-invalid={Boolean(errors.password)}
+              aria-describedby={
+                errors.password
+                  ? "reset-password-hint reset-password-error"
+                  : "reset-password-hint"
+              }
+            />
             <button
               type="button"
-              className="btn btn-white auth-secondary-btn"
-              onClick={handleResetView}
+              className="auth-toggle"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-pressed={showPassword}
+              aria-label={showPassword ? "Hide password" : "Show password"}
             >
-              Use a different email
+              {showPassword ? "Hide" : "Show"}
             </button>
           </div>
+          {errors.password && (
+            <p id="reset-password-error" className="auth-field-error">
+              {errors.password}
+            </p>
+          )}
         </div>
-      ) : (
-        <form
-          className="auth-form"
-          onSubmit={handleSubmit}
-          noValidate
-          aria-labelledby="reset-heading"
-          aria-busy={isSubmitting || undefined}
-        >
-          <div className="auth-field">
-            <label htmlFor="reset-email">Email address</label>
-            <span id="reset-email-hint" className="auth-hint">
-              Enter the @gmail.com email address you used for your CareerLens account.
-            </span>
+
+        <div className="auth-field">
+          <label htmlFor="reset-confirmPassword">Confirm new password</label>
+          <div className="auth-password-wrap">
             <input
-              ref={emailRef}
-              id="reset-email"
-              name="email"
-              type="email"
-              className="auth-input"
-              placeholder="you@gmail.com"
-              autoComplete="email"
-              autoCapitalize="none"
-              spellCheck={false}
+              ref={confirmPasswordRef}
+              id="reset-confirmPassword"
+              name="confirmPassword"
+              type={showConfirmPassword ? "text" : "password"}
+              className="auth-input auth-password-input"
+              placeholder="Re-enter your new password"
+              autoComplete="new-password"
+              minLength={8}
               enterKeyHint="done"
               required
               disabled={isSubmitting}
-              value={email}
-              onChange={handleChange}
-              onBlur={handleBlur}
-              aria-invalid={Boolean(error) || undefined}
+              value={values.confirmPassword}
+              onChange={handleChange("confirmPassword")}
+              aria-invalid={Boolean(errors.confirmPassword)}
               aria-describedby={
-                error ? "reset-email-hint reset-email-error" : "reset-email-hint"
+                errors.confirmPassword ? "reset-confirmPassword-error" : undefined
               }
             />
-            {error && (
-              <p id="reset-email-error" className="auth-field-error" role="alert">
-                {error}
-              </p>
-            )}
-          </div>
-
-          {serverError && (
-            <p className="auth-feedback auth-error" role="alert">
-              {serverError}
-            </p>
-          )}
-
-          {!serverError && hasSubmitted && error && (
-            <p className="auth-feedback auth-error" role="alert">
-              Please fix the highlighted email field above to continue.
-            </p>
-          )}
-
-          {isSubmitting && (
-            <p
-              className="auth-feedback auth-info"
-              role="status"
-              aria-live="polite"
+            <button
+              type="button"
+              className="auth-toggle"
+              onClick={() => setShowConfirmPassword((prev) => !prev)}
+              aria-pressed={showConfirmPassword}
+              aria-label={
+                showConfirmPassword ? "Hide confirm password" : "Show confirm password"
+              }
             >
-              Checking your reset request...
+              {showConfirmPassword ? "Hide" : "Show"}
+            </button>
+          </div>
+          {errors.confirmPassword && (
+            <p id="reset-confirmPassword-error" className="auth-field-error">
+              {errors.confirmPassword}
             </p>
           )}
+        </div>
 
-          <button
-            type="submit"
-            className="btn btn-primary auth-submit"
-            disabled={isSubmitting || Boolean(liveValidationError)}
-          >
-            {isSubmitting ? (
-              <>
-                <span className="auth-spinner" aria-hidden="true" />
-                <span>Submitting...</span>
-              </>
-            ) : (
-              <>
-                Continue <span aria-hidden="true">&rarr;</span>
-              </>
-            )}
-          </button>
-        </form>
-      )}
+        {submitError && (
+          <p className="auth-feedback auth-error" role="alert">
+            {submitError}
+          </p>
+        )}
+
+        {successMessage && (
+          <p className="auth-feedback auth-success" role="status" aria-live="polite">
+            {successMessage}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          className="btn btn-primary auth-submit"
+          disabled={isSubmitting}
+        >
+          {isSubmitting ? "Updating password..." : "Update password"}{" "}
+          <span aria-hidden="true">&rarr;</span>
+        </button>
+      </form>
 
       <div className="auth-footer-links">
         <p className="auth-switch">
-          Remembered your password? <Link href="/login">Log in</Link>
+          Need a new link? <Link href="/forgot-password">Request password reset</Link>
         </p>
-        <Link href="/" className="auth-back-link">
-          &larr; Back to landing page
+        <Link href="/login" className="auth-back-link">
+          &larr; Back to log in
         </Link>
       </div>
     </section>
