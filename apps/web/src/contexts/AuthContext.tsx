@@ -76,21 +76,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const supabase = getSupabaseBrowserClient();
 
-      void supabase.auth.getSession().then(({ data }) => {
-        if (!active) return;
-        const nextSession = data.session ?? null;
-        setSession(nextSession);
-        setUser(nextSession?.user ?? null);
-
-        if (nextSession) {
-          setStatus("authenticated");
-          void loadAuthMe();
-        } else {
-          setAuthMe(null);
-          setStatus("unauthenticated");
-        }
-      });
-
+      // Supabase v2 emits INITIAL_SESSION immediately upon subscribing,
+      // avoiding duplicate /api/v1/auth/me calls on page load/refresh.
       const {
         data: { subscription },
       } = supabase.auth.onAuthStateChange((_event, nextSession) => {
