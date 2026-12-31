@@ -236,4 +236,46 @@ describe("profileCore — Student Profile API integration", () => {
     assert.equal(merged.acad.c10.rows[0].subjectName, "Math");
     assert.equal(merged.attributes.strength[0].label, "Logic");
   });
+
+  it("supports Class 10 profile creation and updating education level from 10th to 12th", async () => {
+    let createdLevel = null;
+    let patchedLevel = null;
+
+    const class10Profile = { ...SAMPLE_PROFILE, current_education_level: "10th" };
+    const created = await coreSaveStudentProfile(
+      {
+        exists: false,
+        previous: { fullName: "", level: "", board: "", about: "" },
+        next: { fullName: "Aarav Sharma", level: "10th", board: "CBSE", about: "" },
+      },
+      {
+        getProfile: async () => class10Profile,
+        createProfile: async (payload) => {
+          createdLevel = payload.current_education_level;
+          return class10Profile;
+        },
+        patchProfile: async () => class10Profile,
+      }
+    );
+    assert.equal(created.created, true);
+    assert.equal(createdLevel, "10th");
+
+    const updated = await coreSaveStudentProfile(
+      {
+        exists: true,
+        previous: { fullName: "Aarav Sharma", level: "10th", board: "CBSE", about: "" },
+        next: { fullName: "Aarav Sharma", level: "12th", board: "CBSE", about: "" },
+      },
+      {
+        getProfile: async () => class10Profile,
+        createProfile: async () => class10Profile,
+        patchProfile: async (patch) => {
+          patchedLevel = patch.current_education_level;
+          return SAMPLE_PROFILE;
+        },
+      }
+    );
+    assert.equal(updated.updated, true);
+    assert.equal(patchedLevel, "12th");
+  });
 });
