@@ -29,6 +29,8 @@ const FIELD_ORDER: FieldName[] = [
   "confirmPassword",
 ];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 128;
 
 function validateField(field: FieldName, values: FormValues): string | undefined {
   switch (field) {
@@ -49,13 +51,19 @@ function validateField(field: FieldName, values: FormValues): string | undefined
       if (!values.password) {
         return "Please create a password.";
       }
-      if (values.password.length < 8) {
-        return "Password must be at least 8 characters long.";
+      if (values.password.length < MIN_PASSWORD_LENGTH) {
+        return `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`;
+      }
+      if (values.password.length > MAX_PASSWORD_LENGTH) {
+        return `Password must be ${MAX_PASSWORD_LENGTH} characters or fewer.`;
       }
       return undefined;
     case "confirmPassword":
       if (!values.confirmPassword) {
         return "Please confirm your password.";
+      }
+      if (values.confirmPassword.length > MAX_PASSWORD_LENGTH) {
+        return `Password must be ${MAX_PASSWORD_LENGTH} characters or fewer.`;
       }
       if (values.confirmPassword !== values.password) {
         return "Passwords do not match. Enter the same password again.";
@@ -64,7 +72,23 @@ function validateField(field: FieldName, values: FormValues): string | undefined
   }
 }
 
-export default function SignupForm() {
+export interface SignupFormProps {
+  /** Optional submitting state slot for future auth integration. */
+  isSubmitting?: boolean;
+  /** Optional Google button loading state slot for future auth integration. */
+  isGoogleSubmitting?: boolean;
+  /** Optional server error banner slot for future auth integration. */
+  serverError?: string | null;
+  /** Optional status message slot for future auth integration. */
+  statusNotice?: string | null;
+}
+
+export default function SignupForm({
+  isSubmitting: externalIsSubmitting = false,
+  isGoogleSubmitting = false,
+  serverError = null,
+  statusNotice = null,
+}: SignupFormProps) {
   const router = useRouter();
   const [values, setValues] = useState<FormValues>({
     fullName: "",
@@ -74,11 +98,13 @@ export default function SignupForm() {
   });
   const [errors, setErrors] = useState<FieldErrors>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [internalIsSubmitting, setInternalIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [googleNotice, setGoogleNotice] = useState("");
+
+  const activeError = serverError || submitError;
 
   const fullNameRef = useRef<HTMLInputElement | null>(null);
   const emailRef = useRef<HTMLInputElement | null>(null);
@@ -140,8 +166,13 @@ export default function SignupForm() {
     };
   }
 
+  const hasErrors = FIELD_ORDER.some((field) => Boolean(errors[field]));
+  const submitting = externalIsSubmitting || internalIsSubmitting;
+  const isBusy = submitting || isGoogleSubmitting;
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isBusy) return;
     setSubmitError("");
     setGoogleNotice("");
     setHasSubmitted(true);
@@ -160,7 +191,7 @@ export default function SignupForm() {
     }
 
     setErrors({});
-    setIsSubmitting(true);
+    setInternalIsSubmitting(true);
     const trimmedEmail = values.email.trim();
 
     try {
@@ -188,17 +219,16 @@ export default function SignupForm() {
         setSubmitError("Unable to create your account right now. Please try again.");
       }
     } finally {
-      setIsSubmitting(false);
+      setInternalIsSubmitting(false);
     }
   }
 
   function handleGoogleClick() {
+    if (isBusy) return;
     setGoogleNotice(
       "Google sign-in is coming soon. Please sign up with your email for now."
     );
   }
-
-  const hasErrors = FIELD_ORDER.some((field) => Boolean(errors[field]));
 
   return (
     <section className="auth-card" aria-labelledby="signup-heading">
@@ -215,6 +245,7 @@ export default function SignupForm() {
         onSubmit={handleSubmit}
         noValidate
         aria-labelledby="signup-heading"
+        aria-busy={isBusy || undefined}
       >
         <div className="auth-field">
           <label htmlFor="signup-fullName">Full name</label>
@@ -228,6 +259,7 @@ export default function SignupForm() {
             autoComplete="name"
             enterKeyHint="next"
             required
+            disabled={isBusy}
             value={values.fullName}
             onChange={handleTextChange("fullName")}
             onBlur={handleBlur("fullName")}
@@ -235,7 +267,7 @@ export default function SignupForm() {
             aria-describedby={errors.fullName ? "signup-fullName-error" : undefined}
           />
           {errors.fullName && (
-            <p id="signup-fullName-error" className="auth-field-error">
+            <p id="signup-fullName-error" className="auth-field-error" role="alert">
               {errors.fullName}
             </p>
           )}
@@ -255,6 +287,7 @@ export default function SignupForm() {
             spellCheck={false}
             enterKeyHint="next"
             required
+            disabled={isBusy}
             value={values.email}
             onChange={handleTextChange("email")}
             onBlur={handleBlur("email")}
@@ -262,7 +295,7 @@ export default function SignupForm() {
             aria-describedby={errors.email ? "signup-email-error" : undefined}
           />
           {errors.email && (
-            <p id="signup-email-error" className="auth-field-error">
+            <p id="signup-email-error" className="auth-field-error" role="alert">
               {errors.email}
             </p>
           )}
@@ -271,7 +304,7 @@ export default function SignupForm() {
         <div className="auth-field">
           <label htmlFor="signup-password">Password</label>
           <span id="signup-password-hint" className="auth-hint">
-            Use at least 8 characters.
+            Use 8 to 128 characters. Letters, numbers, and special characters are allowed.
           </span>
           <div className="auth-password-wrap">
             <input
@@ -282,9 +315,11 @@ export default function SignupForm() {
               className="auth-input auth-password-input"
               placeholder="Create a password"
               autoComplete="new-password"
-              minLength={8}
+              minLength={MIN_PASSWORD_LENGTH}
+              maxLength={MAX_PASSWORD_LENGTH}
               enterKeyHint="next"
               required
+              disabled={isBusy}
               value={values.password}
               onChange={handleTextChange("password")}
               onBlur={handleBlur("password")}
@@ -298,6 +333,7 @@ export default function SignupForm() {
             <button
               type="button"
               className="auth-toggle"
+              disabled={isBusy}
               onClick={() => setShowPassword((prev) => !prev)}
               aria-pressed={showPassword}
               aria-label={showPassword ? "Hide password" : "Show password"}
@@ -306,7 +342,7 @@ export default function SignupForm() {
             </button>
           </div>
           {errors.password && (
-            <p id="signup-password-error" className="auth-field-error">
+            <p id="signup-password-error" className="auth-field-error" role="alert">
               {errors.password}
             </p>
           )}
@@ -323,9 +359,11 @@ export default function SignupForm() {
               className="auth-input auth-password-input"
               placeholder="Re-enter your password"
               autoComplete="new-password"
-              minLength={8}
+              minLength={MIN_PASSWORD_LENGTH}
+              maxLength={MAX_PASSWORD_LENGTH}
               enterKeyHint="done"
               required
+              disabled={isBusy}
               value={values.confirmPassword}
               onChange={handleTextChange("confirmPassword")}
               onBlur={handleBlur("confirmPassword")}
@@ -337,6 +375,7 @@ export default function SignupForm() {
             <button
               type="button"
               className="auth-toggle"
+              disabled={isBusy}
               onClick={() => setShowConfirmPassword((prev) => !prev)}
               aria-pressed={showConfirmPassword}
               aria-label={
@@ -347,31 +386,55 @@ export default function SignupForm() {
             </button>
           </div>
           {errors.confirmPassword && (
-            <p id="signup-confirmPassword-error" className="auth-field-error">
+            <p
+              id="signup-confirmPassword-error"
+              className="auth-field-error"
+              role="alert"
+            >
               {errors.confirmPassword}
             </p>
           )}
         </div>
 
-        {submitError && (
+        {activeError && (
           <p className="auth-feedback auth-error" role="alert">
-            {submitError}
+            {activeError}
           </p>
         )}
 
-        {hasSubmitted && hasErrors && (
+        {!activeError && hasSubmitted && hasErrors && (
           <p className="auth-feedback auth-error" role="alert">
             Please fix the highlighted fields above to continue.
+          </p>
+        )}
+
+        {submitting && (
+          <p className="auth-feedback auth-info" role="status" aria-live="polite">
+            Preparing your email verification...
+          </p>
+        )}
+
+        {statusNotice && (
+          <p className="auth-feedback auth-success" role="status" aria-live="polite">
+            {statusNotice}
           </p>
         )}
 
         <button
           type="submit"
           className="btn btn-primary auth-submit"
-          disabled={isSubmitting}
+          disabled={isBusy || hasErrors}
         >
-          {isSubmitting ? "Creating account..." : "Create account"}{" "}
-          <span aria-hidden="true">&rarr;</span>
+          {submitting ? (
+            <>
+              <span className="auth-spinner" aria-hidden="true" />
+              <span>Creating account...</span>
+            </>
+          ) : (
+            <>
+              Create account <span aria-hidden="true">&rarr;</span>
+            </>
+          )}
         </button>
       </form>
 
@@ -379,7 +442,11 @@ export default function SignupForm() {
         <span>or</span>
       </div>
 
-      <GoogleAuthButton onClick={handleGoogleClick} />
+      <GoogleAuthButton
+        onClick={handleGoogleClick}
+        disabled={isBusy}
+        isLoading={isGoogleSubmitting}
+      />
 
       {googleNotice && (
         <p className="auth-feedback auth-info" role="status" aria-live="polite">

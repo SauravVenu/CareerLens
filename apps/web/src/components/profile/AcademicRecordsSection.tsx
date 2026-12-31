@@ -84,27 +84,35 @@ export default function AcademicRecordsSection({
 
         <div className="profile-acadmain">
           {visibleKeys.length > 0 ? (
-            visibleKeys.map((key) => (
-              <AcademicRecordCard
-                key={key}
-                sectionKey={key}
-                showRoleBadge={showRoleBadge}
-                completionStatus={acad[key].completionStatus}
-                completionStatusError={completionStatusErrors?.[key]}
-                serverOverallPercentage={acad[key].serverOverallPercentage}
-                rows={acad[key].rows}
-                focusRowId={focusTargets[key] ?? null}
-                onFocusHandled={() => onFocusHandled(key)}
-                onChangeCompletionStatus={(status) =>
-                  onChangeCompletionStatus(key, status)
-                }
-                onChangeRow={(rowId, field, value) =>
-                  onChangeRow(key, rowId, field, value)
-                }
-                onAddRow={() => onAddRow(key)}
-                onRemoveRow={(rowId) => onRemoveRow(key, rowId)}
-              />
-            ))
+            visibleKeys.map((key) => {
+              const isStatusLockedToCompleted = level === "12th" && key === "c10";
+              return (
+                <AcademicRecordCard
+                  key={key}
+                  sectionKey={key}
+                  showRoleBadge={showRoleBadge}
+                  isStatusLockedToCompleted={isStatusLockedToCompleted}
+                  completionStatus={
+                    isStatusLockedToCompleted
+                      ? "completed"
+                      : acad[key].completionStatus
+                  }
+                  completionStatusError={completionStatusErrors?.[key]}
+                  serverOverallPercentage={acad[key].serverOverallPercentage}
+                  rows={acad[key].rows}
+                  focusRowId={focusTargets[key] ?? null}
+                  onFocusHandled={() => onFocusHandled(key)}
+                  onChangeCompletionStatus={(status) =>
+                    onChangeCompletionStatus(key, status)
+                  }
+                  onChangeRow={(rowId, field, value) =>
+                    onChangeRow(key, rowId, field, value)
+                  }
+                  onAddRow={() => onAddRow(key)}
+                  onRemoveRow={(rowId) => onRemoveRow(key, rowId)}
+                />
+              );
+            })
           ) : (
             <p className="profile-hint">
               Select your current education level above to see the academic records you can add.

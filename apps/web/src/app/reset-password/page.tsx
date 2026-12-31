@@ -3,13 +3,13 @@ import AuthLayout from "@/components/auth/AuthLayout";
 import ResetPasswordForm from "@/components/auth/ResetPasswordForm";
 
 export const metadata: Metadata = {
-  title: "Reset Password — CareerLens",
+  title: "Reset password — CareerLens",
   description: "Set a new password for your CareerLens student account.",
 };
 
 export default function ResetPasswordPage() {
   return (
-    <AuthLayout activePage="forgot">
+    <AuthLayout activePage="reset">
       <ResetPasswordForm />
     </AuthLayout>
   );

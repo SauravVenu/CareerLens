@@ -22,6 +22,8 @@ type FieldErrors = Partial<Record<FieldName, string>>;
 
 const FIELD_ORDER: FieldName[] = ["email", "password"];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 128;
 
 function validateField(field: FieldName, values: FormValues): string | undefined {
   switch (field) {
@@ -37,14 +39,33 @@ function validateField(field: FieldName, values: FormValues): string | undefined
       if (!values.password) {
         return "Please enter your password.";
       }
-      if (values.password.length < 8) {
-        return "Password must be at least 8 characters long.";
+      if (values.password.length < MIN_PASSWORD_LENGTH) {
+        return `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`;
+      }
+      if (values.password.length > MAX_PASSWORD_LENGTH) {
+        return `Password must be ${MAX_PASSWORD_LENGTH} characters or fewer.`;
       }
       return undefined;
   }
 }
 
-export default function LoginForm() {
+export interface LoginFormProps {
+  /** Optional submitting state slot for future auth integration. */
+  isSubmitting?: boolean;
+  /** Optional Google button loading state slot for future auth integration. */
+  isGoogleSubmitting?: boolean;
+  /** Optional server error banner slot for future auth integration. */
+  serverError?: string | null;
+  /** Optional status message slot for future auth integration. */
+  statusNotice?: string | null;
+}
+
+export default function LoginForm({
+  isSubmitting: externalIsSubmitting = false,
+  isGoogleSubmitting = false,
+  serverError = null,
+  statusNotice = null,
+}: LoginFormProps) {
   const router = useRouter();
   const [values, setValues] = useState<FormValues>({
     email: "",
@@ -52,12 +73,15 @@ export default function LoginForm() {
   });
   const [errors, setErrors] = useState<FieldErrors>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [internalIsSubmitting, setInternalIsSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [submitError, setSubmitError] = useState("");
   const [unconfirmedEmail, setUnconfirmedEmail] = useState("");
   const [googleNotice, setGoogleNotice] = useState("");
+
+  const isSubmitting = externalIsSubmitting || internalIsSubmitting;
+  const activeError = serverError || submitError;
 
   const emailRef = useRef<HTMLInputElement | null>(null);
   const passwordRef = useRef<HTMLInputElement | null>(null);
@@ -106,8 +130,12 @@ export default function LoginForm() {
     };
   }
 
+  const hasErrors = FIELD_ORDER.some((field) => Boolean(errors[field]));
+  const isBusy = isSubmitting || isGoogleSubmitting;
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isBusy) return;
     setStatusMessage("");
     setSubmitError("");
     setUnconfirmedEmail("");
@@ -128,7 +156,7 @@ export default function LoginForm() {
     }
 
     setErrors({});
-    setIsSubmitting(true);
+    setInternalIsSubmitting(true);
     const trimmedEmail = values.email.trim();
 
     try {
@@ -159,14 +187,17 @@ export default function LoginForm() {
         setSubmitError("Unable to log in right now. Please try again.");
       }
     } finally {
-      setIsSubmitting(false);
+      setInternalIsSubmitting(false);
     }
   }
 
   function handleGoogleClick() {
+    if (isBusy) return;
     setStatusMessage("");
     setGoogleNotice("Google sign-in is coming soon. Please use email for now.");
   }
+
+  const displayedStatus = statusNotice ?? statusMessage;
 
   return (
     <section className="auth-card" aria-labelledby="login-heading">
@@ -180,6 +211,7 @@ export default function LoginForm() {
         onSubmit={handleSubmit}
         noValidate
         aria-labelledby="login-heading"
+        aria-busy={isBusy || undefined}
       >
         <div className="auth-field">
           <label htmlFor="login-email">Email address</label>
@@ -195,6 +227,7 @@ export default function LoginForm() {
             spellCheck={false}
             enterKeyHint="next"
             required
+            disabled={isBusy}
             value={values.email}
             onChange={handleChange("email")}
             onBlur={handleBlur("email")}
@@ -202,7 +235,7 @@ export default function LoginForm() {
             aria-describedby={errors.email ? "login-email-error" : undefined}
           />
           {errors.email && (
-            <p id="login-email-error" className="auth-field-error">
+            <p id="login-email-error" className="auth-field-error" role="alert">
               {errors.email}
             </p>
           )}
@@ -224,9 +257,11 @@ export default function LoginForm() {
               className="auth-input auth-password-input"
               placeholder="Enter your password"
               autoComplete="current-password"
-              minLength={8}
+              minLength={MIN_PASSWORD_LENGTH}
+              maxLength={MAX_PASSWORD_LENGTH}
               enterKeyHint="done"
               required
+              disabled={isBusy}
               value={values.password}
               onChange={handleChange("password")}
               onBlur={handleBlur("password")}
@@ -236,6 +271,7 @@ export default function LoginForm() {
             <button
               type="button"
               className="auth-toggle"
+              disabled={isBusy}
               onClick={() => setShowPassword((prev) => !prev)}
               aria-pressed={showPassword}
               aria-label={showPassword ? "Hide password" : "Show password"}
@@ -244,15 +280,15 @@ export default function LoginForm() {
             </button>
           </div>
           {errors.password && (
-            <p id="login-password-error" className="auth-field-error">
+            <p id="login-password-error" className="auth-field-error" role="alert">
               {errors.password}
             </p>
           )}
         </div>
 
-        {submitError && (
+        {activeError && (
           <p className="auth-feedback auth-error" role="alert">
-            {submitError}
+            {activeError}
             {unconfirmedEmail && (
               <>
                 {" "}
@@ -267,19 +303,39 @@ export default function LoginForm() {
           </p>
         )}
 
-        {statusMessage && (
+        {!activeError && hasSubmitted && hasErrors && (
+          <p className="auth-feedback auth-error" role="alert">
+            Please fix the highlighted fields above to continue.
+          </p>
+        )}
+
+        {isSubmitting && (
+          <p className="auth-feedback auth-info" role="status" aria-live="polite">
+            Checking your login details...
+          </p>
+        )}
+
+        {displayedStatus && (
           <p className="auth-feedback auth-success" role="status" aria-live="polite">
-            {statusMessage}
+            {displayedStatus}
           </p>
         )}
 
         <button
           type="submit"
           className="btn btn-primary auth-submit"
-          disabled={isSubmitting}
+          disabled={isBusy || hasErrors}
         >
-          {isSubmitting ? "Logging in..." : "Log in"}{" "}
-          <span aria-hidden="true">&rarr;</span>
+          {isSubmitting ? (
+            <>
+              <span className="auth-spinner" aria-hidden="true" />
+              <span>Logging in...</span>
+            </>
+          ) : (
+            <>
+              Log in <span aria-hidden="true">&rarr;</span>
+            </>
+          )}
         </button>
       </form>
 
@@ -287,7 +343,11 @@ export default function LoginForm() {
         <span>or</span>
       </div>
 
-      <GoogleAuthButton onClick={handleGoogleClick} />
+      <GoogleAuthButton
+        onClick={handleGoogleClick}
+        disabled={isBusy}
+        isLoading={isGoogleSubmitting}
+      />
 
       {googleNotice && (
         <p className="auth-feedback auth-info" role="status" aria-live="polite">

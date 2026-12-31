@@ -3,12 +3,16 @@ import Link from "next/link";
 
 interface AuthLayoutProps {
   children: ReactNode;
-  activePage: "signup" | "login" | "verify" | "forgot";
+  activePage: "signup" | "login" | "verify" | "forgot" | "reset";
 }
 
 export default function AuthLayout({ children, activePage }: AuthLayoutProps) {
   return (
     <div className="auth-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       <header className="site-header">
         <div className="container nav-inner">
           <Link href="/" className="brand">
@@ -18,7 +22,7 @@ export default function AuthLayout({ children, activePage }: AuthLayoutProps) {
             <Link href="/" className="nav-link hide-sm">
               &larr; Back to home
             </Link>
-            {(activePage === "signup" || activePage === "forgot") && (
+            {(activePage === "signup" || activePage === "forgot" || activePage === "reset") && (
               <Link href="/login" className="btn btn-white auth-nav-btn">
                 Log in
               </Link>
@@ -37,7 +41,7 @@ export default function AuthLayout({ children, activePage }: AuthLayoutProps) {
         </div>
       </header>
 
-      <main className="auth-main">
+      <main id="main-content" className="auth-main">
         <div className="container auth-container">{children}</div>
       </main>
 

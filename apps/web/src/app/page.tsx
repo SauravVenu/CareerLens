@@ -150,6 +150,10 @@ export default function Home() {
 
   return (
     <>
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       {/* SECTION 1: NAVIGATION */}
       <header className="site-header">
         <div className="container nav-inner">
@@ -170,6 +174,7 @@ export default function Home() {
         </div>
       </header>
 
+      <main id="main-content">
       {/* SECTION 2: HERO */}
       <section className="hero">
         <div className="container hero-grid">
@@ -366,6 +371,7 @@ export default function Home() {
           </a>
         </div>
       </section>
+      </main>
 
       <footer className="site-footer">
         <div className="container footer-inner">
