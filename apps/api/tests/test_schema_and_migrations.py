@@ -119,6 +119,19 @@ def test_critical_check_constraints_and_functional_unique_indexes() -> None:
     assert any("completed_at IS NOT NULL" in sql for sql in ds_checks)
     assert any("BETWEEN 5 AND 10" in sql for sql in ds_checks)
 
+    dq_checks = {
+        str(c.sqltext)
+        for c in Base.metadata.tables["discovery_questions"].constraints
+        if isinstance(c, CheckConstraint)
+    }
+    assert any("dimension IS NULL OR dimension IN" in sql for sql in dq_checks)
+
+    ds_indexes = {idx.name for idx in Base.metadata.tables["discovery_sessions"].indexes}
+    assert "uq_discovery_sessions_active_student" in ds_indexes
+
+    dq_indexes = {idx.name for idx in Base.metadata.tables["discovery_questions"].indexes}
+    assert "uq_discovery_questions_session_key" in dq_indexes
+
     ri_checks = {
         str(c.sqltext)
         for c in Base.metadata.tables["recommendation_items"].constraints
@@ -162,17 +175,19 @@ def test_alembic_migration_chain_and_offline_sql_generation(
     script_dir = ScriptDirectory.from_config(alembic_cfg)
     revisions = list(script_dir.walk_revisions())
     assert [rev.revision for rev in revisions] == [
+        "0006_discovery_q_metadata",
         "0005_challenge_pref_attributes",
         "0004_aggregate_trigger_secdef",
         "0003_academic_record_rules",
         "0002_security_rls_grants",
         "0001_initial_schema",
     ]
-    assert revisions[0].down_revision == "0004_aggregate_trigger_secdef"
-    assert revisions[1].down_revision == "0003_academic_record_rules"
-    assert revisions[2].down_revision == "0002_security_rls_grants"
-    assert revisions[3].down_revision == "0001_initial_schema"
-    assert revisions[4].down_revision is None
+    assert revisions[0].down_revision == "0005_challenge_pref_attributes"
+    assert revisions[1].down_revision == "0004_aggregate_trigger_secdef"
+    assert revisions[2].down_revision == "0003_academic_record_rules"
+    assert revisions[3].down_revision == "0002_security_rls_grants"
+    assert revisions[4].down_revision == "0001_initial_schema"
+    assert revisions[5].down_revision is None
 
     # Generate complete offline SQL for upgrade head without connecting to PostgreSQL
     monkeypatch.setenv(
@@ -229,6 +244,35 @@ def test_alembic_migration_chain_and_offline_sql_generation(
     assert "'challenge'" in sql_output
     assert "'preference'" in sql_output
 
+    # 0006 discovery question metadata, partial unique indexes, and trigger update
+    assert "ADD COLUMN question_key TEXT NULL" in sql_output
+    assert "ADD COLUMN dimension TEXT NULL" in sql_output
+    assert "ck_discovery_questions_dimension_valid" in sql_output
+    assert "uq_discovery_questions_session_key" in sql_output
+    assert "uq_discovery_sessions_active_student" in sql_output
+    assert "NEW.question_key IS DISTINCT FROM OLD.question_key" in sql_output
+    assert "NEW.dimension IS DISTINCT FROM OLD.dimension" in sql_output
+
+    # Verify 0006 -> 0005 single-step downgrade drops new metadata and restores trigger
+    get_settings.cache_clear()
+    try:
+        command.downgrade(
+            alembic_cfg,
+            "0006_discovery_q_metadata:0005_challenge_pref_attributes",
+            sql=True,
+        )
+    finally:
+        get_settings.cache_clear()
+
+    downgrade_0006_sql = capsys.readouterr().out
+    assert "DROP INDEX IF EXISTS public.uq_discovery_sessions_active_student;" in downgrade_0006_sql
+    assert "DROP INDEX IF EXISTS public.uq_discovery_questions_session_key;" in downgrade_0006_sql
+    assert "DROP CONSTRAINT IF EXISTS ck_discovery_questions_dimension_valid" in downgrade_0006_sql
+    assert "DROP COLUMN IF EXISTS dimension" in downgrade_0006_sql
+    assert "DROP COLUMN IF EXISTS question_key" in downgrade_0006_sql
+    assert "NEW.question_key" not in downgrade_0006_sql
+    assert "NEW.dimension" not in downgrade_0006_sql
+
     # Verify 0005 -> 0004 single-step downgrade restores 4-category constraint
     get_settings.cache_clear()
     try:
@@ -279,3 +323,4 @@ def test_alembic_env_has_windows_selector_event_loop_handling() -> None:
     assert Path(
         API_DIR / "alembic" / "versions" / "0005_add_challenge_preference_attributes.py"
     ).is_file()
+    assert Path(API_DIR / "alembic" / "versions" / "0006_discovery_question_metadata.py").is_file()

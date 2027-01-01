@@ -10,7 +10,11 @@ from supabase import Client
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.security import AuthenticatedStudent, verify_supabase_jwt
-from app.core.supabase import SupabaseConfigurationError, create_student_supabase_client
+from app.core.supabase import (
+    SupabaseConfigurationError,
+    create_privileged_supabase_client,
+    create_student_supabase_client,
+)
 
 _WWW_AUTH_BEARER = {"WWW-Authenticate": "Bearer"}
 
@@ -56,6 +60,27 @@ def get_student_db_client(
     """
     try:
         return create_student_supabase_client(student.access_token, settings=settings)
+    except SupabaseConfigurationError as exc:
+        raise AppError(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code="SERVICE_UNAVAILABLE",
+            message="Database client is not configured.",
+        ) from exc
+
+
+def get_privileged_db_client(
+    _student: Annotated[AuthenticatedStudent, Depends(get_current_student)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> Client:
+    """Return a separately initialized Path B privileged Supabase client.
+
+    Requires verified student JWT authentication via ``get_current_student`` before
+    resolving, while NEVER attaching or forwarding the student's JWT to the Path B
+    client. Services must still verify resource ownership and lifecycle state via
+    Path A before executing any privileged write.
+    """
+    try:
+        return create_privileged_supabase_client(settings=settings)
     except SupabaseConfigurationError as exc:
         raise AppError(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

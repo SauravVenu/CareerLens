@@ -81,4 +81,4 @@ def test_alembic_config_and_metadata_load_without_database_connection() -> None:
 
     script_dir = ScriptDirectory.from_config(alembic_cfg)
     assert Path(script_dir.versions).is_dir()
-    assert script_dir.get_heads() == ["0005_challenge_pref_attributes"]
+    assert script_dir.get_heads() == ["0006_discovery_q_metadata"]

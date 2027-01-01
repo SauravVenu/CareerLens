@@ -57,6 +57,12 @@ class DiscoverySession(Base):
             "student_id",
             desc("created_at"),
         ),
+        Index(
+            "uq_discovery_sessions_active_student",
+            "student_id",
+            unique=True,
+            postgresql_where=text("status = 'in_progress'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -110,10 +116,24 @@ class DiscoveryQuestion(Base):
             "question_type IN ('single_choice', 'multi_choice', 'open_text')",
             name="question_type_valid",
         ),
+        CheckConstraint(
+            "dimension IS NULL OR dimension IN ("
+            "'activity_interests', 'subject_affinity', 'learning_and_work_style', "
+            "'career_values_and_motivators', 'pathway_preferences', 'open_reflection'"
+            ")",
+            name="dimension_valid",
+        ),
         UniqueConstraint(
             "session_id",
             "question_order",
             name="uq_discovery_questions_session_order",
+        ),
+        Index(
+            "uq_discovery_questions_session_key",
+            "session_id",
+            "question_key",
+            unique=True,
+            postgresql_where=text("question_key IS NOT NULL"),
         ),
     )
 
@@ -126,6 +146,8 @@ class DiscoveryQuestion(Base):
         nullable=False,
     )
     question_order: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    question_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dimension: Mapped[str | None] = mapped_column(Text, nullable=True)
     prompt_text: Mapped[str] = mapped_column(Text, nullable=False)
     question_type: Mapped[str] = mapped_column(Text, nullable=False)
     options: Mapped[dict[str, Any] | list[Any] | None] = mapped_column(JSONB, nullable=True)
