@@ -483,3 +483,115 @@ def test_unexpected_database_error_does_not_leak_internal_details() -> None:
     resp = client.get("/api/v1/profile")
     _assert_error(resp, status_code=503, code="SERVICE_UNAVAILABLE")
     assert "internal_sql_secret_table_details" not in resp.text
+
+
+def test_challenge_and_preference_attributes_crud_filtering_and_validation() -> None:
+    store = _FakeInMemoryStore()
+    student_a = uuid4()
+    student_b = uuid4()
+    client_a = _make_client_for_student(store, student_a, email="a@example.test")
+    client_b = _make_client_for_student(store, student_b, email="b@example.test")
+
+    assert (
+        client_a.post(
+            "/api/v1/profile",
+            json={"full_name": "Stage 5 Student", "current_education_level": "12th"},
+        ).status_code
+        == 201
+    )
+
+    # Create challenge & preference
+    ch = client_a.post(
+        "/api/v1/profile/attributes",
+        json={
+            "attribute_type": "challenge",
+            "label": "Time Management",
+            "notes": "Balancing boards and entrance prep",
+        },
+    )
+    assert ch.status_code == 201
+    ch_id = ch.json()["id"]
+    assert ch.json()["attribute_type"] == "challenge"
+
+    pref = client_a.post(
+        "/api/v1/profile/attributes",
+        json={
+            "attribute_type": "preference",
+            "label": "Hands-on Labs",
+            "notes": "Prefer practical engineering projects",
+        },
+    )
+    assert pref.status_code == 201
+    pref_id = pref.json()["id"]
+    assert pref.json()["attribute_type"] == "preference"
+
+    # Case-insensitive duplicate rejection within challenge and preference
+    _assert_error(
+        client_a.post(
+            "/api/v1/profile/attributes",
+            json={"attribute_type": "challenge", "label": "time management"},
+        ),
+        status_code=409,
+        code="ATTRIBUTE_ALREADY_EXISTS",
+    )
+    _assert_error(
+        client_a.post(
+            "/api/v1/profile/attributes",
+            json={"attribute_type": "preference", "label": "HANDS-ON LABS"},
+        ),
+        status_code=409,
+        code="ATTRIBUTE_ALREADY_EXISTS",
+    )
+
+    # Invalid attribute_type rejected with 422
+    _assert_error(
+        client_a.post(
+            "/api/v1/profile/attributes",
+            json={"attribute_type": "hobby", "label": "Chess"},
+        ),
+        status_code=422,
+        code="VALIDATION_ERROR",
+    )
+
+    # Retrieve & filter by attribute_type
+    ch_list = client_a.get("/api/v1/profile/attributes?attribute_type=challenge")
+    assert ch_list.status_code == 200
+    assert ch_list.json()["total"] == 1
+    assert ch_list.json()["items"][0]["id"] == ch_id
+
+    pref_list = client_a.get("/api/v1/profile/attributes?attribute_type=preference")
+    assert pref_list.status_code == 200
+    assert pref_list.json()["total"] == 1
+    assert pref_list.json()["items"][0]["id"] == pref_id
+
+    # Update challenge & preference
+    ch_upd = client_a.patch(
+        f"/api/v1/profile/attributes/{ch_id}",
+        json={"notes": "Using a weekly study schedule"},
+    )
+    assert ch_upd.status_code == 200
+    assert ch_upd.json()["notes"] == "Using a weekly study schedule"
+
+    pref_upd = client_a.patch(
+        f"/api/v1/profile/attributes/{pref_id}",
+        json={"label": "Practical Lab Work"},
+    )
+    assert pref_upd.status_code == 200
+    assert pref_upd.json()["label"] == "Practical Lab Work"
+
+    # Cross-student isolation for challenge & preference
+    _assert_error(
+        client_b.patch(f"/api/v1/profile/attributes/{ch_id}", json={"notes": "hijack"}),
+        status_code=404,
+        code="ATTRIBUTE_NOT_FOUND",
+    )
+    _assert_error(
+        client_b.delete(f"/api/v1/profile/attributes/{pref_id}"),
+        status_code=404,
+        code="ATTRIBUTE_NOT_FOUND",
+    )
+
+    # Delete challenge & preference
+    assert client_a.delete(f"/api/v1/profile/attributes/{ch_id}").status_code == 204
+    assert client_a.delete(f"/api/v1/profile/attributes/{pref_id}").status_code == 204
+    assert client_a.get("/api/v1/profile/attributes").json() == {"items": [], "total": 0}

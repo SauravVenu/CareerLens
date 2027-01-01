@@ -79,12 +79,14 @@ class StudentProfile(Base):
 
 
 class StudentAttribute(Base):
-    """Normalized student strengths, weaknesses, interests, and skills."""
+    """Normalized student strengths, weaknesses, interests, skills, challenges, and preferences."""
 
     __tablename__ = "student_attributes"
     __table_args__ = (
         CheckConstraint(
-            "attribute_type IN ('strength', 'weakness', 'interest', 'skill')",
+            "attribute_type IN ("
+            "'strength', 'weakness', 'interest', 'skill', 'challenge', 'preference'"
+            ")",
             name="attribute_type_valid",
         ),
         Index(

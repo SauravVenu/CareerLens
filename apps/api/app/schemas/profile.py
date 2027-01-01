@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 EducationLevel = Literal["10th", "12th"]
-AttributeType = Literal["strength", "weakness", "interest", "skill"]
+AttributeType = Literal["strength", "weakness", "interest", "skill", "challenge", "preference"]
 
 
 def _strip_required_text(value: str, field_label: str) -> str:

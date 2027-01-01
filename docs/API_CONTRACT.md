@@ -98,7 +98,7 @@ All endpoints below require `Authorization: Bearer <supabase_access_token>` and 
 | `GET /api/v1/profile` | — | `200` `StudentProfileResponse` | `401`, `404 PROFILE_NOT_FOUND` |
 | `POST /api/v1/profile` | `{ full_name, current_education_level, board_or_curriculum?, self_description? }` | `201` `StudentProfileResponse` | `401`, `409 PROFILE_ALREADY_EXISTS`, `422` |
 | `PATCH /api/v1/profile` | Non-empty partial subset of `{ full_name, current_education_level, board_or_curriculum, self_description }` | `200` `StudentProfileResponse` | `401`, `404 PROFILE_NOT_FOUND`, `422` |
-| `GET /api/v1/profile/attributes` | Optional `?attribute_type=strength\|weakness\|interest\|skill` | `200` `{ items: StudentAttributeResponse[], total }` | `401`, `422` |
+| `GET /api/v1/profile/attributes` | Optional `?attribute_type=strength\|weakness\|interest\|skill\|challenge\|preference` | `200` `{ items: StudentAttributeResponse[], total }` | `401`, `422` |
 | `POST /api/v1/profile/attributes` | `{ attribute_type, label, notes? }` | `201` `StudentAttributeResponse` | `401`, `404 PROFILE_NOT_FOUND`, `409 ATTRIBUTE_ALREADY_EXISTS`, `422` |
 | `PATCH /api/v1/profile/attributes/{attribute_id}` | Non-empty partial subset of `{ attribute_type, label, notes }` | `200` `StudentAttributeResponse` | `401`, `404 ATTRIBUTE_NOT_FOUND`, `409`, `422` |
 | `DELETE /api/v1/profile/attributes/{attribute_id}` | — | `204 No Content` | `401`, `404 ATTRIBUTE_NOT_FOUND` |
