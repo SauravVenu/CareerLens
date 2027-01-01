@@ -77,7 +77,7 @@ def read_attributes(
     db: Annotated[Client, Depends(get_student_db_client)],
     attribute_type: Annotated[AttributeType | None, Query()] = None,
 ) -> StudentAttributeListResponse:
-    """List strengths, weaknesses, interests, and skills for the authenticated student."""
+    """List strengths, weaknesses, interests, skills, challenges, and preferences."""
     return list_student_attributes(db, student.user_id, attribute_type=attribute_type)
 
 
@@ -92,7 +92,7 @@ def create_attribute(
     student: Annotated[AuthenticatedStudent, Depends(get_current_student)],
     db: Annotated[Client, Depends(get_student_db_client)],
 ) -> StudentAttributeResponse:
-    """Add a strength, weakness, interest, or skill to the authenticated student's profile."""
+    """Add a strength, weakness, interest, skill, challenge, or preference to the profile."""
     return create_student_attribute(db, student.user_id, payload)
 
 

@@ -87,8 +87,8 @@ All endpoints require `Authorization: Bearer <supabase_access_token>` and `Conte
   ```
 - **`PATCH /api/v1/profile`** → `200 OK` (send any non-empty subset of the 4 fields above)
 
-### 4.3 Strengths, Weaknesses, Interests & Skills
-Allowed `attribute_type` values: `"strength" | "weakness" | "interest" | "skill"`.
+### 4.3 Strengths, Weaknesses, Interests, Skills, Challenges & Preferences
+Allowed `attribute_type` values: `"strength" | "weakness" | "interest" | "skill" | "challenge" | "preference"`.
 
 - **`GET /api/v1/profile/attributes`** (optional `?attribute_type=skill`) → `200 OK` `{ "items": [...], "total": 2 }`
 - **`POST /api/v1/profile/attributes`** → `201 Created` (`404 PROFILE_NOT_FOUND` if no profile; `409 ATTRIBUTE_ALREADY_EXISTS` on case-insensitive duplicate within the same category)

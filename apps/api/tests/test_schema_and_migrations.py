@@ -162,15 +162,17 @@ def test_alembic_migration_chain_and_offline_sql_generation(
     script_dir = ScriptDirectory.from_config(alembic_cfg)
     revisions = list(script_dir.walk_revisions())
     assert [rev.revision for rev in revisions] == [
+        "0005_challenge_pref_attributes",
         "0004_aggregate_trigger_secdef",
         "0003_academic_record_rules",
         "0002_security_rls_grants",
         "0001_initial_schema",
     ]
-    assert revisions[0].down_revision == "0003_academic_record_rules"
-    assert revisions[1].down_revision == "0002_security_rls_grants"
-    assert revisions[2].down_revision == "0001_initial_schema"
-    assert revisions[3].down_revision is None
+    assert revisions[0].down_revision == "0004_aggregate_trigger_secdef"
+    assert revisions[1].down_revision == "0003_academic_record_rules"
+    assert revisions[2].down_revision == "0002_security_rls_grants"
+    assert revisions[3].down_revision == "0001_initial_schema"
+    assert revisions[4].down_revision is None
 
     # Generate complete offline SQL for upgrade head without connecting to PostgreSQL
     monkeypatch.setenv(
@@ -222,6 +224,29 @@ def test_alembic_migration_chain_and_offline_sql_generation(
     assert "REVOKE ALL ON FUNCTION public.recalculate_academic_record_percentage()" in sql_output
     assert "supabase_auth_admin" not in sql_output
 
+    # 0005 challenge & preference attribute categories present in upgrade SQL
+    assert "ck_student_attributes_attribute_type_valid" in sql_output
+    assert "'challenge'" in sql_output
+    assert "'preference'" in sql_output
+
+    # Verify 0005 -> 0004 single-step downgrade restores 4-category constraint
+    get_settings.cache_clear()
+    try:
+        command.downgrade(
+            alembic_cfg,
+            "0005_challenge_pref_attributes:0004_aggregate_trigger_secdef",
+            sql=True,
+        )
+    finally:
+        get_settings.cache_clear()
+
+    downgrade_0005_sql = capsys.readouterr().out
+    assert "ck_student_attributes_attribute_type_valid" in downgrade_0005_sql
+    for original_category in ("'strength'", "'weakness'", "'interest'", "'skill'"):
+        assert original_category in downgrade_0005_sql
+    assert "'challenge'" not in downgrade_0005_sql
+    assert "'preference'" not in downgrade_0005_sql
+
     # Verify downgrade offline SQL also renders cleanly
     get_settings.cache_clear()
     try:
@@ -250,4 +275,7 @@ def test_alembic_env_has_windows_selector_event_loop_handling() -> None:
     assert Path(API_DIR / "alembic" / "versions" / "0003_academic_record_rules.py").is_file()
     assert Path(
         API_DIR / "alembic" / "versions" / "0004_fix_aggregate_trigger_cascade_security.py"
+    ).is_file()
+    assert Path(
+        API_DIR / "alembic" / "versions" / "0005_add_challenge_preference_attributes.py"
     ).is_file()

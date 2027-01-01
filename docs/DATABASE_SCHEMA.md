@@ -92,13 +92,13 @@ One-to-one extension of `auth.users` holding minimal student identity and self-d
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `set_updated_at()` trigger |
 
 #### `student_attributes`
-Normalized list of a student's strengths, weaknesses, interests, and skills.
+Normalized list of a student's strengths, weaknesses, interests, skills, challenges, and preferences.
 
 | Column | Type | Constraints | Description |
 | --- | --- | --- | --- |
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | Attribute ID |
 | `student_id` | `UUID` | `NOT NULL`, `FK -> student_profiles(id) ON DELETE CASCADE` | Owner student |
-| `attribute_type` | `TEXT` | `NOT NULL`, `CHECK (IN ('strength', 'weakness', 'interest', 'skill'))` | Category |
+| `attribute_type` | `TEXT` | `NOT NULL`, `CHECK (IN ('strength', 'weakness', 'interest', 'skill', 'challenge', 'preference'))` | Category |
 | `label` | `TEXT` | `NOT NULL` | Short descriptor (e.g., "Problem Solving", "Public Speaking") |
 | `notes` | `TEXT` | `NULL` | Optional student context |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Creation timestamp |
@@ -375,7 +375,7 @@ Individual primary and alternative recommendations within a `recommendation_runs
 
 | Table | Index | Purpose |
 | --- | --- | --- |
-| `student_attributes` | `(student_id, attribute_type)` | Fetch strengths/weaknesses/interests/skills |
+| `student_attributes` | `(student_id, attribute_type)` | Fetch strengths/weaknesses/interests/skills/challenges/preferences |
 | `academic_records` | `(student_id, education_level)` | Retrieve a student's 10th/12th academic history |
 | `subject_marks` | `(academic_record_id)` | Join subject marks and support RLS parent lookup |
 | `discovery_sessions` | `(student_id, created_at DESC)` | List discovery history newest-first |
@@ -504,7 +504,7 @@ CareerLens initializes **two completely separate Supabase clients** in FastAPI (
 
 ### 6.4 Sensitive Student Data & Minimization
 
-- **Collected:** Name, education level (10th/12th), optional board/stream, subject marks, self-described strengths/weaknesses/interests/skills, and discovery answers.
+- **Collected:** Name, education level (10th/12th), optional board/stream, subject marks, self-described strengths/weaknesses/interests/skills/challenges/preferences, and discovery answers.
 - **Not collected:** Date of birth, government IDs, phone numbers, home addresses, school roll numbers, or clinical/psychological profiles.
 
 ---
@@ -514,7 +514,7 @@ CareerLens initializes **two completely separate Supabase clients** in FastAPI (
 ### Example A: 10th-Standard Student Choosing a Stream/Pathway
 1. Student signs up via Supabase Auth → `student_profiles` row created (`current_education_level = '10th'`).
 2. Student enters 10th board details in `academic_records` (`education_level = '10th'`, `stream = NULL`) and subject marks in `subject_marks`.
-3. Student adds strengths, weaknesses, and interests in `student_attributes`.
+3. Student adds strengths, weaknesses, interests, skills, challenges, and preferences in `student_attributes`.
 4. Student starts a discovery session → `discovery_sessions` row (`education_level = '10th'`, `status = 'in_progress'`, `max_questions = 10`).
 5. Backend generates 5–10 adaptive questions in `discovery_questions` (`question_order` 1..N); student answers and optionally edits earlier answers while `in_progress`, then completes the session (`status = 'completed'`, `completed_at = now()`). Answers are now locked.
 6. AI recommendation service inserts an immutable `recommendation_runs` row and `recommendation_items` rows (`primary` and `alternative` 10th pathways with `title_snapshot`, grounded `explanation`, and `aligned_factors`).
